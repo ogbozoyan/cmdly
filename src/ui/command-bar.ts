@@ -3,6 +3,7 @@ import type { Draft, ResultItem } from "../shared/model.ts";
 import { send } from "../shared/messages.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts";
 import { settingsRepository } from "../shared/settings-repository.ts";
+import { navigationUrl } from "../shared/url.ts";
 import { withSuggestions } from "../shared/suggestions.ts";
 import { reduce, type BarEvent, type Step } from "../features/bar-state.ts";
 import { createRegistry, type Registry } from "../features/registry.ts";
@@ -172,6 +173,11 @@ export class CommandBar {
     }
     // Tool rows (calculator, JSON/YAML, JWT…) come first; web search, tabs and history always follow.
     const query = this.input.value.trim();
+    const url = navigationUrl(query);
+    if (url) {
+      this.draw([{ kind: "url", title: query, url, action: t("actionOpen") }], 0);
+      return;
+    }
     const local = [...this.registry.recognize(raw, this.featureContext()), ...localResults(raw, this.settings.features)];
     // Text that a tool understood (JSON, JWT, math…) is never sent to the search engine.
     const suggestions = local.length ? null : this.suggest(query, id);

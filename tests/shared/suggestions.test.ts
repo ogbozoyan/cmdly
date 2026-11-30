@@ -34,7 +34,8 @@ test("parses OpenSearch answers and survives garbage", () => {
 
 test("rows skip the query, duplicates, and turn addresses into Open rows", () => {
   const rows = suggestionRows("Git", ["git", "github", "GitHub", "https://github.com/", "github.com", "gitlab"], 3);
-  assert.deepEqual(rows.map((r) => [r.kind, r.title]), [["search", "github"], ["url", "github.com"], ["search", "gitlab"]]);
+  assert.deepEqual(rows.map((r) => [r.kind, r.title]), [["search", "github"], ["url", "https://github.com/"], ["search", "gitlab"]]);
+  assert.equal(suggestionRows("git", ["vk.com/a%2Fb/?q=x+y#top"], 1)[0].url, "https://vk.com/a%2Fb/?q=x+y#top");
   assert.equal(rows[1].url, "https://github.com/");
   assert.ok(rows.every((r) => r.suggestion));
 });

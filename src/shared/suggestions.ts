@@ -4,7 +4,7 @@
  */
 import { t } from "../i18n/index.ts";
 import type { ResultItem } from "./model.ts";
-import { looksLikeUrl, shortUrl, toUrl } from "./url.ts";
+import { navigationUrl, shortUrl } from "./url.ts";
 
 export const SUGGEST_ENGINES = ["google", "bing", "duckduckgo", "yandex"] as const;
 export type SuggestEngine = (typeof SUGGEST_ENGINES)[number];
@@ -55,12 +55,13 @@ export function suggestionRows(query: string, suggestions: string[], limit: numb
   const rows: ResultItem[] = [];
   for (const raw of suggestions) {
     const text = raw.trim();
-    const key = (looksLikeUrl(text) ? shortUrl(toUrl(text)) : text).toLowerCase();
+    const url = navigationUrl(text);
+    const key = (url ? shortUrl(url) : text).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     rows.push(
-      looksLikeUrl(text)
-        ? { kind: "url", title: shortUrl(toUrl(text)), url: toUrl(text), action: t("actionOpen"), suggestion: true }
+      url
+        ? { kind: "url", title: text, url, action: t("actionOpen"), suggestion: true }
         : { kind: "search", title: text, action: t("actionSearch"), suggestion: true },
     );
     if (rows.length >= limit) break;

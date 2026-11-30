@@ -1,5 +1,5 @@
 import type { ResultItem } from "../shared/model.ts";
-import { looksLikeUrl, toUrl } from "../shared/url.ts";
+import { navigationUrl } from "../shared/url.ts";
 import { kv, log } from "../shared/log.ts";
 
 export interface OpenRequest {
@@ -47,5 +47,6 @@ export async function open(request: OpenRequest, host: chrome.tabs.Tab): Promise
 
 function itemFromText(text: string): ResultItem | null {
   if (!text) return null;
-  return looksLikeUrl(text) ? { kind: "url", title: text, url: toUrl(text) } : { kind: "search", title: text };
+  const url = navigationUrl(text);
+  return url ? { kind: "url", title: text, url } : { kind: "search", title: text };
 }

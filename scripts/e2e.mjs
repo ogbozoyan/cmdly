@@ -178,6 +178,41 @@ try {
   const page = await openPage(SITE);
   await sleep(1500);
 
+  await check("typing a bare domain opens its HTTPS address", async () => {
+    const palette = await openPage(`chrome-extension://${extensionId}/palette.html`);
+    try {
+      await palette.setRequestInterception(true);
+      palette.on("request", (request) => new URL(request.url()).hostname === "vk.com"
+        ? request.respond({ contentType: "text/html", body: "<title>Test</title>" })
+        : request.continue());
+      await palette.type("input", "vk.com");
+      await palette.keyboard.press("Enter");
+      await palette.waitForFunction(() => location.href === "https://vk.com/");
+    } finally {
+      await palette.close();
+      await page.bringToFront();
+    }
+  });
+
+  await check("pasted link keeps its exact address on immediate Enter", async () => {
+    const url = SITE + "a%2Fb/?q=x+y%26z#part%20two";
+    const palette = await openPage(`chrome-extension://${extensionId}/palette.html`);
+    try {
+      await palette.waitForSelector("input");
+      await palette.evaluate((url) => {
+        const input = document.querySelector("input");
+        input.value = url;
+        input.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true }));
+        if (document.querySelector("li .title")?.textContent !== url) throw new Error("link title changed");
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      }, url);
+      await palette.waitForFunction((url) => location.href === url, {}, url);
+    } finally {
+      await palette.close();
+      await page.bringToFront();
+    }
+  });
+
   await check("renaming a tab survives restore and leaves a new tab at the same URL alone", async () => {
     const url = SITE + "rename";
     const source = await openPage(url);

@@ -2,7 +2,7 @@ import { namedTabs } from "./tab-name-service.ts";
 import { t } from "../i18n/index.ts";
 import type { ResultItem } from "../shared/model.ts";
 import { settingsRepository } from "../shared/settings-repository.ts";
-import { looksLikeUrl, shortUrl, toUrl } from "../shared/url.ts";
+import { shortUrl } from "../shared/url.ts";
 import { historyFrecency, parseScope, rank, tabFrecency, TOP_HIT, type Candidate, type Field, type Scope } from "../shared/ranking.ts";
 import type { Settings } from "../shared/settings.ts";
 import { choiceKey, learnedBoost } from "./choice-service.ts";
@@ -13,7 +13,7 @@ import { kv, log } from "../shared/log.ts";
 
 /**
  * Builds the result list for a query, in this order:
- *   typed URL → web search → commands → open tabs → bookmarks → history.
+ *   web search → commands → open tabs → bookmarks → history.
  * Calculator and dev tools are added on top by the UI itself (src/tools/local-results.ts).
  * An empty query shows recent tabs only.
  */
@@ -30,21 +30,13 @@ export async function search(query: string, host: chrome.tabs.Tab, overlay: bool
   const { sources, limits, features } = settings;
   const results = new ResultList();
 
-  if (query && looksLikeUrl(query)) {
-    const url = toUrl(query);
-    results.add({ kind: "url", title: shortUrl(url), url, icon: favicon(url), action: t("actionOpen") });
-  }
-
   if (sources.tabs) results.addAll(await safely("tabs", () => findTabs(query, host, query ? limits.tabs : Math.max(limits.tabs, 6))));
   if (!query) return results.items;
 
   if (sources.bookmarks) results.addAll(await safely("bookmarks", () => findBookmarks(query, limits.bookmarks)));
   if (sources.history) results.addAll(await safely("history", () => findHistory(query, limits.history)));
 
-  // Web search goes first for text, last for things that look like a URL.
-  const webSearch: ResultItem = { kind: "search", title: query, action: t("actionSearch") };
-  if (looksLikeUrl(query)) results.items.push(webSearch);
-  else results.items.unshift(webSearch);
+  results.items.unshift({ kind: "search", title: query, action: t("actionSearch") });
 
   if (features.commands) {
     const commands = await safely("commands", async () => matchCommands(query, await commandTarget(host, overlay), features.chromeSettings));
@@ -94,11 +86,6 @@ async function rankedSearch(query: string, host: chrome.tabs.Tab, overlay: boole
   }
 
   const webSearch: ResultItem = { kind: "search", title: query, action: t("actionSearch") };
-  if (looksLikeUrl(query)) {
-    const url = toUrl(query);
-    const typed: ResultItem = { kind: "url", title: shortUrl(url), url, icon: favicon(url), action: t("actionOpen") };
-    return [typed, ...rows.items.filter((r) => r.url !== url), webSearch];
-  }
   log.debug("search", `ranked ${kv({ shown: rows.items.length, topHit: top?.kind ?? "web-search" })}`);
   if (top) return [top, webSearch, ...rows.items.slice(1)];
   return [webSearch, ...rows.items];
