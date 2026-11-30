@@ -23,6 +23,7 @@ export const zh_CN: Messages = {
   expand: "展开 (Tab)",
   previewHint: "Enter 复制 · Tab 收起",
   previewHintMode: "Enter 复制 · Tab 收起 · Esc 返回搜索",
+  clipboardCopied: "已复制到剪贴板",
   copied: "已复制 $1",
   switcherLabel: "最近的标签页",
   actionSearch: "搜索",

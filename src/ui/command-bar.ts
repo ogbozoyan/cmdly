@@ -6,10 +6,10 @@ import { settingsRepository } from "../shared/settings-repository.ts";
 import { navigationUrl } from "../shared/url.ts";
 import { withSuggestions } from "../shared/suggestions.ts";
 import { reduce, type BarEvent, type Step } from "../features/bar-state.ts";
-import { createRegistry, type Registry } from "../features/registry.ts";
+import type { Registry } from "../features/registry.ts";
 import { COMMON, type BarState, type Feature, type FeatureContext, type RowInfo } from "../features/types.ts";
 import { PALETTE_VARS, type Palette } from "../shared/palette.ts";
-import { localResults } from "../tools/local-results.ts";
+import { InputAnalysis, loadAnalysis } from "./analysis.ts";
 import { copyText } from "./clipboard.ts";
 import { escapeHtml, highlight } from "./highlight.ts";
 import { ARROW_ICON, EXPAND_ICON, GLYPHS, SEARCH_ICON } from "./icons.ts";
@@ -33,8 +33,6 @@ const TOAST_MS = 1800;
  * Rows with a `preview` (JSON, YAML, JWT) can be expanded into a viewer with Tab.
  */
 const KEY_NAMES: Record<string, string> = { Enter: "enter", Entrée: "enter", Tab: "tab", Esc: "esc" };
-/** How long a keycap in the hint shows its press before the key's action runs (the hint disappears with it). */
-const KEY_FX_MS = 170;
 
 /** Draws the key names in a hint ("Enter copy · Tab collapse") as keycaps. The text is escaped first. */
 function keyHints(text: string): string {
@@ -59,8 +57,12 @@ export class CommandBar {
   private previewOpen = false;
   /** Common, or inside one feature ("html" / "md" / "swagger" + Tab): then everything typed or pasted belongs to it. */
   private state: BarState = COMMON;
-  private registry: Registry = createRegistry(DEFAULT_SETTINGS.features);
-  private replaying = false;
+  private registry?: Registry;
+  private analysis?: InputAnalysis;
+  private waiting = true;
+  private deferredKey?: () => void;
+  private disposed = false;
+  private readonly initialized: Promise<void>;
   private morphTimer: ReturnType<typeof setTimeout> | undefined;
   private draftTimer: ReturnType<typeof setTimeout> | undefined;
   /**
@@ -71,6 +73,7 @@ export class CommandBar {
 
   constructor(container: Node, options: CommandBarOptions) {
     this.options = options;
+    const recent = send({ type: "search", query: "", overlay: options.overlay });
     this.root = document.createElement("div");
     this.root.className = options.overlay ? "wrap overlay" : "wrap";
     this.root.innerHTML = `
@@ -101,13 +104,15 @@ export class CommandBar {
 
     this.bindEvents();
     this.applyAppearance();
-    Promise.all([settingsRepository.get(), send({ type: "draft-get" })]).then(([settings, draft]) => {
+    this.initialized = Promise.all([settingsRepository.get(), send({ type: "draft-get" })]).then(([settings, draft]) => {
+      if (this.disposed) return;
       this.settings = settings;
-      this.registry = createRegistry(settings.features);
       this.applyLanguage();
       this.applyAppearance();
-      this.restoreDraft(draft);
-      this.render();
+      if (!this.requestId) {
+        this.restoreDraft(draft);
+        void this.render(false, recent);
+      }
     });
     this.input.focus();
   }
@@ -131,15 +136,19 @@ export class CommandBar {
 
   private saveDraftSoon(): void {
     clearTimeout(this.draftTimer);
-    this.draftTimer = setTimeout(() => {
-      const text = this.input.value;
-      const keep = text.trim() && this.settings.bar.restoreDraft;
-      send({ type: "draft-save", draft: keep ? { text, pasted: this.pasted?.raw } : null });
-    }, 150);
+    this.draftTimer = setTimeout(() => this.saveDraft(), 150);
+  }
+
+  private saveDraft(): void {
+    this.draftTimer = undefined;
+    const text = this.input.value;
+    const keep = text.trim() && this.settings.bar.restoreDraft;
+    send({ type: "draft-save", draft: keep ? { text, pasted: this.pasted?.raw } : null });
   }
 
   private clearDraft(): void {
     clearTimeout(this.draftTimer);
+    this.draftTimer = undefined;
     send({ type: "draft-save", draft: null });
   }
 
@@ -156,37 +165,67 @@ export class CommandBar {
 
   /** The feature the bar is inside, if any. */
   private feature(): Feature | null {
-    return this.state.kind === "feature" ? (this.registry.get(this.state.id) ?? null) : null;
+    return this.state.kind === "feature" ? (this.registry?.get(this.state.id) ?? null) : null;
   }
 
-  private async render(keepActive = false): Promise<void> {
+  private async render(keepActive = false, recent?: Promise<ResultItem[] | null>): Promise<void> {
     const id = ++this.requestId;
+    this.analysis?.dispose();
+    this.analysis = undefined;
+    if (!recent) this.deferredKey = undefined;
+    this.waiting = true;
     const raw = this.rawQuery();
-    const inside = this.feature()?.presentation;
-    // Inside a feature only the pasted text is rendered: no tabs, history, web search or suggestions,
-    // and the pasted text never leaves the bar.
-    if (inside) {
-      const rows = inside.rows(raw, this.featureContext());
-      this.previewOpen = !!rows[0]?.preview;
-      this.draw(rows, 0);
-      return;
-    }
-    // Tool rows (calculator, JSON/YAML, JWT…) come first; web search, tabs and history always follow.
     const query = this.input.value.trim();
-    const url = navigationUrl(query);
+    const feature = this.state.kind === "feature" ? this.state.id : undefined;
+    const url = feature ? null : navigationUrl(query);
     if (url) {
       this.draw([{ kind: "url", title: query, url, action: t("actionOpen") }], 0);
       return;
     }
-    const local = [...this.registry.recognize(raw, this.featureContext()), ...localResults(raw, this.settings.features)];
-    // Text that a tool understood (JSON, JWT, math…) is never sent to the search engine.
-    const suggestions = local.length ? null : this.suggest(query, id);
-    const remote = (await send({ type: "search", query, overlay: this.options.overlay })) ?? [];
+    const previous = keepActive ? this.active : 0;
+    this.items = [];
+    this.active = 0;
+    this.list.replaceChildren();
+    this.renderPreview();
+    await this.initialized;
     if (id !== this.requestId) return;
 
-    const previous = this.active;
-    const items = withWebSearch([...local, ...remote], query);
-    this.draw(items, keepActive ? Math.min(previous, items.length - 1) : 0);
+    const remote = feature ? null : (!query && recent) || send({ type: "search", query, overlay: this.options.overlay });
+    let local: ResultItem[] = [];
+    let analyzed = !raw;
+    if (raw) {
+      try {
+        const library = await loadAnalysis();
+        if (id !== this.requestId) return;
+        const language = t("localeCode").replace("-", "_");
+        library.setLanguage(language);
+        this.registry ??= library.createRegistry(this.settings.features);
+        const analysis = new InputAnalysis();
+        this.analysis = analysis;
+        local = await analysis.rows({ text: raw, context: this.featureContext(), language, feature }, library, this.root, this.registry);
+        analyzed = true;
+      } catch (error) {
+        log.warn("bar", "local analysis unavailable", error);
+      }
+      if (id !== this.requestId) return;
+    }
+    if (feature) {
+      this.previewOpen = !!local[0]?.preview;
+      this.draw(local, 0);
+      return;
+    }
+    if (local.length) this.draw(local, Math.min(previous, local.length - 1));
+    if (id !== this.requestId) return;
+    const suggestions = analyzed && !local.length ? this.suggest(query, id) : null;
+    const results = (await remote) ?? [];
+    if (id !== this.requestId) return;
+    const items = withWebSearch([...local, ...results], query);
+    if (local.length) {
+      this.items = items;
+      this.list.append(...items.slice(local.length).map((item, index) => this.renderRow(item, local.length + index)));
+    } else {
+      this.draw(items, Math.min(previous, Math.max(items.length - 1, 0)));
+    }
 
     // Suggestions arrive later (network); tabs and history are already on screen.
     const rows = (await suggestions) ?? [];
@@ -200,6 +239,22 @@ export class CommandBar {
     this.items = items;
     this.list.replaceChildren(...items.map((item, i) => this.renderRow(item, i)));
     this.setActive(active);
+    this.waiting = false;
+    const pending = this.deferredKey;
+    this.deferredKey = undefined;
+    pending?.();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    ++this.requestId;
+    this.analysis?.dispose();
+    this.deferredKey = undefined;
+    clearTimeout(this.morphTimer);
+    if (this.draftTimer !== undefined) {
+      clearTimeout(this.draftTimer);
+      this.saveDraft();
+    }
   }
 
   /** Short pause first: fast typing sends only the last query, not every letter. */
@@ -290,9 +345,10 @@ export class CommandBar {
   }
 
   private setActive(index: number): void {
+    this.list.children[this.active]?.classList.remove("active");
     if (!this.items.length) return;
     this.active = (index + this.items.length) % this.items.length;
-    [...this.list.children].forEach((li, i) => li.classList.toggle("active", i === this.active));
+    this.list.children[this.active]?.classList.add("active");
     this.list.children[this.active]?.scrollIntoView({ block: "nearest" });
     this.renderPreview();
   }
@@ -380,27 +436,20 @@ export class CommandBar {
     await settingsRepository.save(this.settings);
   }
 
-  /**
-   * Enter / Tab / Esc while the preview is open: the matching keycap in the hint sinks like a real key,
-   * then the key is handled as usual.
-   */
-  private pressed(e: KeyboardEvent): boolean {
-    const name = e.shiftKey ? undefined : KEY_NAMES[e.key === "Escape" ? "Esc" : e.key];
-    if (!name || this.replaying || this.previewPanel.hidden) return false;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+  private pressHint(e: KeyboardEvent): void {
+    if (this.previewPanel.hidden || e.shiftKey) return;
+    const name = KEY_NAMES[e.key === "Escape" ? "Esc" : e.key];
+    if (!name || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const cap = this.previewPanel.querySelector<HTMLElement>(`kbd[data-key="${name}"]`);
-    if (!cap) return false;
-    e.preventDefault();
-    cap.classList.remove("hit");
-    void cap.offsetWidth; // restart the animation
-    cap.classList.add("hit");
-    const { key, metaKey } = e;
-    setTimeout(() => {
-      this.replaying = true;
-      this.input.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey, bubbles: true, cancelable: true }));
-      this.replaying = false;
-    }, KEY_FX_MS);
-    return true;
+    if (cap) {
+      cap.classList.add("hit");
+      cap.addEventListener("animationend", () => cap.classList.remove("hit"), { once: true });
+    }
+  }
+
+  private whenReady(action: () => void): void {
+    if (this.waiting) this.deferredKey = action;
+    else action();
   }
 
   private caretAtEnd(): boolean {
@@ -431,12 +480,20 @@ export class CommandBar {
 
   /** Shows the active row's preview while the panel is open; hides it for rows without one. */
   private renderPreview(): void {
-    const preview = this.items[this.active]?.preview;
+    const row = this.items[this.active];
+    const preview = row?.preview;
     const visible = this.previewOpen && !!preview;
     this.previewPanel.hidden = !visible;
     this.root.classList.toggle("previewing", visible);
     this.list.querySelectorAll(".expand").forEach((b) => b.classList.toggle("open", this.previewOpen));
     if (!visible || !preview) return;
+    if (row.dataOutput) {
+      this.previewPanel.querySelector("pre")!.textContent = "";
+      void this.materialize(row).then((ok) => {
+        if (ok && this.items[this.active] === row && this.previewOpen) this.renderPreview();
+      });
+      return;
+    }
 
     this.previewPanel.querySelector(".preview-lang")!.textContent = preview.label ?? preview.language.toUpperCase();
     const code = this.previewPanel.querySelector("pre")!;
@@ -486,15 +543,32 @@ export class CommandBar {
   }
 
   /** The toast is not part of the bar: the overlay closes at once (⌘T works right away), the toast stays. */
-  private showToast(text: string): void {
-    showPageToast(text, TOAST_MS);
-    if (this.options.overlay) return this.options.close();
-    // The palette page is a tab of its own: it has to stay open until the toast is gone.
-    this.panel.hidden = true;
-    setTimeout(this.options.close, TOAST_MS);
+  private async showToast(text: string, previousTabText = text): Promise<void> {
+    if (this.options.overlay) {
+      showPageToast(text, TOAST_MS);
+      this.options.close();
+    } else if (!(await send({ type: "dismiss-page", toast: previousTabText }))) {
+      showPageToast(text, TOAST_MS);
+    }
   }
 
   // ---------- actions ----------
+
+  private async materialize(item: ResultItem): Promise<boolean> {
+    if (!item.dataOutput || !this.analysis) return false;
+    const id = this.requestId;
+    try {
+      const formatted = await this.analysis.format(item.dataOutput);
+      if (id !== this.requestId) return false;
+      item.copy = formatted;
+      if (item.preview) item.preview.content = formatted;
+      delete item.dataOutput;
+      return true;
+    } catch (error) {
+      if (id === this.requestId) log.warn("bar", "formatting unavailable", error);
+      return false;
+    }
+  }
 
   private async choose(item: ResultItem | undefined, inBackground: boolean): Promise<void> {
     const text = this.input.value.trim();
@@ -503,17 +577,27 @@ export class CommandBar {
 
     if (item?.enters) return this.enter({ kind: "feature", id: item.enters }, true);
 
+    if (item?.dataOutput && !(await this.materialize(item))) return;
     this.clearDraft(); // the work is done — next time the bar opens empty
     if (item?.kind === "command") return this.runCommand(item);
 
     if (item?.copy != null) {
       await copyText(item.copy, this.root);
       const preview = item.copy.length > 40 ? item.copy.slice(0, 40) + "…" : item.copy;
-      return this.showToast(t("copied", preview.replace(/\s+/g, " ")));
+      return this.showToast(t("copied", preview.replace(/\s+/g, " ")), t("clipboardCopied"));
     }
 
+    const hidePalette = !this.options.overlay && !inBackground;
     if (this.options.overlay) this.options.close();
-    await send({ type: "open", item, text, inBackground, overlay: this.options.overlay });
+    if (hidePalette) this.panel.hidden = true;
+    try {
+      await send({ type: "open", item, text, inBackground, overlay: this.options.overlay });
+    } finally {
+      if (hidePalette) {
+        this.panel.hidden = false;
+        this.input.focus();
+      }
+    }
   }
 
   private async runCommand(item: ResultItem): Promise<void> {
@@ -552,7 +636,7 @@ export class CommandBar {
     this.input.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
       const key = e.key;
-      if (this.pressed(e)) return;
+      this.pressHint(e);
       if (key === "ArrowDown" || (e.ctrlKey && key === "n")) {
         e.preventDefault();
         this.setActive(this.active + 1);
@@ -561,7 +645,7 @@ export class CommandBar {
         this.setActive(this.active - 1);
       } else if (key === "Enter") {
         e.preventDefault();
-        this.choose(this.items[this.active], e.metaKey);
+        this.whenReady(() => this.choose(this.items[this.active], e.metaKey));
       } else if (key === "Backspace") {
         const step = this.dispatch({ type: "backspace", input: this.input.value });
         if (step.handled) e.preventDefault();
@@ -569,7 +653,7 @@ export class CommandBar {
         e.preventDefault();
       } else if (key === "Tab" && !e.shiftKey) {
         e.preventDefault();
-        this.dispatch({ type: "tab", input: this.input.value, row: this.rowInfo() });
+        this.whenReady(() => this.dispatch({ type: "tab", input: this.input.value, row: this.rowInfo() }));
       } else if (key === "Escape") {
         e.preventDefault();
         this.dispatch({ type: "escape", input: this.input.value, row: this.rowInfo(), previewOpen: this.previewOpen });

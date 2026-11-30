@@ -8,6 +8,7 @@ const watch = process.argv.includes("--watch");
 
 // Each entry becomes one self-contained file in dist/ (Chrome can't import modules in content scripts).
 const entryPoints = {
+  "analysis-frame": "src/pages/analysis-frame.ts",
   background: "src/background/index.ts", // service worker
   overlay: "src/content/overlay.ts", // injected on demand: the command bar over a page
   content: "src/content/index.ts", // always-on content script: keyboard shortcuts, tab switcher
@@ -39,9 +40,13 @@ const options = {
   loader: { ".css": "text" },
 };
 
-if (watch) {
-  const ctx = await esbuild.context(options);
-  await ctx.watch();
-} else {
-  await esbuild.build(options);
+const analysis = { ...options, entryPoints: { analysis: "src/features/analysis.ts" }, format: "esm" };
+
+for (const bundle of [options, analysis]) {
+  if (watch) {
+    const ctx = await esbuild.context(bundle);
+    await ctx.watch();
+  } else {
+    await esbuild.build(bundle);
+  }
 }

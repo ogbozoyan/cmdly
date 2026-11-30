@@ -59,6 +59,8 @@
     {
       "resources": [
         "ui.css",
+        "analysis.js",
+        "analysis-frame.html",
         "_favicon/*"
       ],
       "matches": [

@@ -7,7 +7,7 @@ import { t } from "../i18n/index.ts";
 import type { Preview, ResultItem } from "../shared/model.ts";
 import { formatSize } from "./data-formats.ts";
 import { renderMarkdown } from "./markdown.ts";
-import { describeOpenApi, parseOpenApi, renderOpenApi } from "./openapi.ts";
+import { describeOpenApi, parseOpenApi, renderOpenApi, type OpenApiDoc } from "./openapi.ts";
 import { OPENAPI_CSS } from "./openapi-style.ts";
 
 export type MarkupKind = "html" | "markdown" | "openapi";
@@ -85,13 +85,14 @@ export function markupLabel(kind: MarkupKind): string {
   return t(LABELS[kind]);
 }
 
+function openApiPreview(doc: OpenApiDoc | null): Preview | null {
+  return doc && { language: "html", label: doc.kind === "asyncapi" ? "AsyncAPI" : markupLabel("openapi"), content: bodyDocument(renderOpenApi(doc), OPENAPI_CSS) };
+}
+
 /** Builds the preview, or null when the text doesn't fit the kind (e.g. "swagger" mode with a plain JSON). */
 export function markupPreview(kind: MarkupKind, text: string, options: MarkupOptions = {}): Preview | null {
   const remote = !!options.remote;
-  if (kind === "openapi") {
-    const doc = parseOpenApi(text);
-    return doc && { language: "html", label: doc.kind === "asyncapi" ? "AsyncAPI" : markupLabel(kind), content: bodyDocument(renderOpenApi(doc), OPENAPI_CSS) };
-  }
+  if (kind === "openapi") return openApiPreview(parseOpenApi(text));
   const content =
     kind === "html"
       ? htmlDocument(text, remote)
@@ -114,6 +115,6 @@ export function markupResult(kind: MarkupKind, text: string, options: MarkupOpti
     preview,
   });
   if (bytes > MAX_MARKUP_BYTES) return [row(undefined, ` · ${t("markupTooLarge")}`)];
-  const preview = markupPreview(kind, text, options);
+  const preview = kind === "openapi" ? openApiPreview(doc) : markupPreview(kind, text, options);
   return preview ? [row(preview)] : [];
 }

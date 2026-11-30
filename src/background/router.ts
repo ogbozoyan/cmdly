@@ -10,7 +10,7 @@ import { runCommand } from "./command-service.ts";
 import { open } from "./navigation-service.ts";
 import { search } from "./search-service.ts";
 import { suggest } from "./suggest-service.ts";
-import { setCtrlState, setSwitcherState, switchTab, switcherTabs } from "./switcher-service.ts";
+import { setCtrlState, setSwitcherState, switchPrevious, switchTab, switcherTabs, switcherThumbnails } from "./switcher-service.ts";
 import { nameForEntry, editTabName, editorTitle } from "./tab-name-service.ts";
 import { restoreClosedTab } from "./tab-service.ts";
 
@@ -42,13 +42,17 @@ async function dispatch(request: Request, sender: chrome.tabs.Tab): Promise<Resp
   if (request.type === "log") return recordLog(request.entry);
   if (request.type === "log-get") return readLog();
   if (request.type === "log-clear") return clearLog();
-  // The service worker can restart at any time: apply the chosen UI language on every request.
-  setLanguage((await settingsRepository.get()).appearance.language);
   switch (request.type) {
-    case "search":
-      return search(request.query, sender, request.overlay);
-    case "suggest":
-      return suggest(request.query, sender);
+    case "search": {
+      const settings = await settingsRepository.get();
+      setLanguage(settings.appearance.language);
+      return search(request.query, sender, request.overlay, settings);
+    }
+    case "suggest": {
+      const settings = await settingsRepository.get();
+      setLanguage(settings.appearance.language);
+      return suggest(request.query, sender, settings);
+    }
     case "draft-save":
       return saveDraft(request.draft);
     case "draft-get":
@@ -61,6 +65,7 @@ async function dispatch(request: Request, sender: chrome.tabs.Tab): Promise<Resp
       if (request.item) void recordChoice(request.text, choiceKey(request.item), sender); // off the Enter path
       return open(request, sender);
     case "command":
+      setLanguage((await settingsRepository.get()).appearance.language);
       await markOverlay(sender, false);
       void recordChoice(request.query, "cmd:" + request.id, sender);
       return runCommand(request.id, sender, request.overlay);
@@ -69,7 +74,7 @@ async function dispatch(request: Request, sender: chrome.tabs.Tab): Promise<Resp
     case "newtab-opened":
       return handleNewTab(sender);
     case "dismiss-page":
-      return dismissPalettePage(sender);
+      return dismissPalettePage(sender, request.toast);
     case "rename-tab":
       return editTabName(request.id, request.name);
     case "tab-name-edit":
@@ -77,11 +82,15 @@ async function dispatch(request: Request, sender: chrome.tabs.Tab): Promise<Resp
     case "restore-tab":
       return restoreClosedTab();
     case "open-bar":
-      return openBar(sender);
+      return openBar(sender, request.needsController);
     case "tab-url":
       return sender.url ?? null;
     case "switcher-tabs":
       return switcherTabs(sender);
+    case "switch-previous":
+      return switchPrevious(sender);
+    case "switcher-thumbnails":
+      return switcherThumbnails(sender, request.tabIds);
     case "switch-tab":
       return switchTab(request.tabId);
     case "ctrl-state":

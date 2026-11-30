@@ -25,16 +25,46 @@ export async function nativeOpenBarShortcut(): Promise<string> {
   return commands.find((c) => c.name === "open-bar")?.shortcut ?? "";
 }
 
-export async function showOverlay(tabId: number): Promise<void> {
-  log.debug("bar", `inject overlay ${kv({ tab: tabId })}`);
-  // Without this Chrome waits until the page has finished parsing: a page stuck on a request never gets the bar.
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["overlay.js"], injectImmediately: true });
+const installing = new Map<number, Promise<void>>();
+
+export async function showOverlay(tabId: number, restoreUrl?: string): Promise<void> {
+  const message = { type: restoreUrl ? "overlay-ready" : "overlay-toggle" };
+  const deliver = () => chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+  const handled = await deliver().catch(error => {
+    log.debug("bar", "overlay controller unavailable", error);
+    return false;
+  });
+  if (handled !== true) await installOverlay(tabId, restoreUrl);
 }
 
-/** True while the bar is drawn on the page (running overlay.js again would toggle it off). */
-export async function hasOverlay(tabId: number): Promise<boolean> {
-  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func: () => !!document.getElementById("cmdly-overlay") });
-  return !!result?.result;
+async function installOverlay(tabId: number, restoreUrl?: string): Promise<void> {
+  const pending = installing.get(tabId);
+  if (pending) {
+    await pending;
+    await showOverlay(tabId, restoreUrl);
+    return;
+  }
+  const task = injectOverlay(tabId, restoreUrl);
+  installing.set(tabId, task);
+  try {
+    await task;
+  } finally {
+    installing.delete(tabId);
+  }
+}
+
+async function injectOverlay(tabId: number, restoreUrl?: string): Promise<void> {
+  const target: chrome.scripting.InjectionTarget = { tabId };
+  if (restoreUrl) {
+    const [frame] = await chrome.scripting.executeScript({
+      target, injectImmediately: true, func: (url: string) => location.href === url, args: [restoreUrl],
+    });
+    if (!frame?.result) return;
+    target.documentIds = [frame.documentId];
+  }
+  log.debug("bar", `inject overlay ${kv({ tab: tabId })}`);
+  // Without this Chrome waits until the page has finished parsing: a page stuck on a request never gets the bar.
+  await chrome.scripting.executeScript({ target, files: ["overlay.js"], injectImmediately: true });
 }
 
 async function openPalettePage(index: number, windowId: number): Promise<void> {
@@ -43,13 +73,14 @@ async function openPalettePage(index: number, windowId: number): Promise<void> {
 }
 
 /** Toolbar button, chrome://extensions/shortcuts command, or a custom shortcut from the content script. */
-export async function openBar(tab: chrome.tabs.Tab | undefined): Promise<void> {
+export async function openBar(tab: chrome.tabs.Tab | undefined, needsController = false): Promise<void> {
   if (!tab?.id) return log.debug("bar", "open-bar without a tab: ignored");
   log.debug("bar", `open-bar ${kv({ tab: tab.id, win: tab.windowId, state: windowState(tab.windowId), injectable: canInjectInto(tab) })}`);
   // chrome://, the Web Store and our own pages (options) never accept scripts: go straight to the palette.
   if (!canInjectInto(tab)) return openPalettePage(tab.index + 1, tab.windowId);
   try {
-    await showOverlay(tab.id);
+    if (needsController) await installOverlay(tab.id);
+    else await showOverlay(tab.id);
   } catch (error) {
     log.info("bar", "overlay refused, opening the palette page", error);
     await openPalettePage(tab.index + 1, tab.windowId);
@@ -65,14 +96,14 @@ export async function openBar(tab: chrome.tabs.Tab | undefined): Promise<void> {
 export async function handleNewTab(newTab: chrome.tabs.Tab): Promise<void> {
   const { features, shortcuts } = await settingsRepository.get();
   const cmdTIsOurs = shortcuts.openBar === `${MOD}+KeyT`;
-  const nativeShortcut = await nativeOpenBarShortcut();
-  const prev = await previousTab(newTab);
+  const nativeShortcut = features.overlay && cmdTIsOurs ? await nativeOpenBarShortcut() : "";
+  const prev = features.overlay && cmdTIsOurs && !nativeShortcut ? await previousTab(newTab) : undefined;
   log.debug("bar", `new tab page ${kv({
     tab: newTab.id, win: newTab.windowId, state: windowState(newTab.windowId), native: !!nativeShortcut,
     overlay: features.overlay, cmdTIsOurs, prev: prev?.id, prevInjectable: canInjectInto(prev),
   })}`);
 
-  if (!nativeShortcut && features.overlay && cmdTIsOurs && prev?.id && canInjectInto(prev)) {
+  if (prev?.id && canInjectInto(prev)) {
     try {
       log.debug("bar", `⌘T fallback: back to the previous tab, overlay there ${kv({ prev: prev.id })}`);
       await chrome.tabs.update(prev.id, { active: true });
@@ -95,12 +126,17 @@ export async function handleNewTab(newTab: chrome.tabs.Tab): Promise<void> {
  * Esc on the palette page: go back to the previous tab and close the palette.
  * If the palette is the window's only real tab it stays — closing it would close the window.
  */
-export async function dismissPalettePage(paletteTab: chrome.tabs.Tab): Promise<void> {
+export async function dismissPalettePage(paletteTab: chrome.tabs.Tab, toast?: string): Promise<boolean> {
   const prev = await previousTab(paletteTab);
   log.debug("bar", `dismiss palette ${kv({ tab: paletteTab.id, prev: prev?.id })}`);
-  if (!prev?.id) return;
+  if (!prev?.id) return false;
   await chrome.tabs.update(prev.id, { active: true });
+  if (toast && canInjectInto(prev)) {
+    void chrome.tabs.sendMessage(prev.id, { type: "show-toast", text: toast }, { frameId: 0 })
+      .catch(error => log.debug("bar", "toast unavailable on previous tab", error));
+  }
   if (paletteTab.id) await chrome.tabs.remove(paletteTab.id);
+  return true;
 }
 
 export async function openPalettePageIn(windowId: number): Promise<void> {

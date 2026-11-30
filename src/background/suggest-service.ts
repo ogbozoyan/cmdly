@@ -1,5 +1,5 @@
 import type { ResultItem } from "../shared/model.ts";
-import { settingsRepository } from "../shared/settings-repository.ts";
+import type { Settings } from "../shared/settings.ts";
 import { maySuggest, parseSuggestions, suggestionRows, suggestUrl } from "../shared/suggestions.ts";
 import { favicon } from "./search-service.ts";
 import { kv, log } from "../shared/log.ts";
@@ -11,8 +11,7 @@ import { kv, log } from "../shared/log.ts";
 const cache = new Map<string, string[]>();
 const CACHE_SIZE = 100;
 
-export async function suggest(query: string, host: chrome.tabs.Tab): Promise<ResultItem[]> {
-  const { sources, suggest, limits } = await settingsRepository.get();
+export async function suggest(query: string, host: chrome.tabs.Tab, { sources, suggest, limits }: Settings): Promise<ResultItem[]> {
   const q = query.trim();
   // Incognito typing stays private, like Chrome's own omnibox with suggestions off.
   if (!sources.suggestions || host.incognito || !maySuggest(q)) {

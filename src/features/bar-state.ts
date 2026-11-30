@@ -3,7 +3,8 @@
  * highlighted row) and does what comes back; which feature handles Tab is decided by the
  * strategies the features carry (see types.ts), not by branches here.
  */
-import { FALLBACK_TAB, type Registry } from "./registry.ts";
+import { togglePanel } from "./tab/toggle-panel.ts";
+import type { Registry } from "./registry.ts";
 import { COMMON, type BarState, type Effect, type RowInfo, type TabBehavior } from "./types.ts";
 
 export type BarEvent =
@@ -18,15 +19,15 @@ export interface Step {
   handled: boolean;
 }
 
-export function reduce(state: BarState, event: BarEvent, registry: Registry): Step {
+export function reduce(state: BarState, event: BarEvent, registry: Registry | undefined): Step {
   switch (event.type) {
     case "tab": {
       const ctx = { state, input: event.input, row: event.row };
       const owners =
         state.kind === "feature"
-          ? [registry.get(state.id)]
-          : [...registry.byTrigger(event.input), event.row?.feature ? registry.get(event.row.feature) : undefined];
-      const behaviors: TabBehavior[] = [...owners.flatMap((f) => f?.tab ?? []), ...FALLBACK_TAB];
+          ? [registry?.get(state.id)]
+          : [...(registry?.byTrigger(event.input) ?? []), event.row?.feature ? registry?.get(event.row.feature) : undefined];
+      const behaviors: TabBehavior[] = [...owners.flatMap((f) => f?.tab ?? []), togglePanel];
       const result = behaviors.find((b) => b.applies(ctx))?.run(ctx);
       return { state: result?.state ?? state, effects: result?.effects ?? [], handled: true };
     }

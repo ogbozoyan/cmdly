@@ -1,7 +1,6 @@
-import { namedTabs } from "./tab-name-service.ts";
+import { namedTabs, withTabNames } from "./tab-name-service.ts";
 import { t } from "../i18n/index.ts";
 import type { ResultItem } from "../shared/model.ts";
-import { settingsRepository } from "../shared/settings-repository.ts";
 import { shortUrl } from "../shared/url.ts";
 import { historyFrecency, parseScope, rank, tabFrecency, TOP_HIT, type Candidate, type Field, type Scope } from "../shared/ranking.ts";
 import type { Settings } from "../shared/settings.ts";
@@ -17,8 +16,7 @@ import { kv, log } from "../shared/log.ts";
  * Calculator and dev tools are added on top by the UI itself (src/tools/local-results.ts).
  * An empty query shows recent tabs only.
  */
-export async function search(query: string, host: chrome.tabs.Tab, overlay: boolean): Promise<ResultItem[]> {
-  const settings = await settingsRepository.get();
+export async function search(query: string, host: chrome.tabs.Tab, overlay: boolean, settings: Settings): Promise<ResultItem[]> {
   if (query && settings.experimental.scopes && settings.features.commands) {
     const { scope, rest } = parseScope(query);
     if (scope) {
@@ -30,18 +28,22 @@ export async function search(query: string, host: chrome.tabs.Tab, overlay: bool
   const { sources, limits, features } = settings;
   const results = new ResultList();
 
-  if (sources.tabs) results.addAll(await safely("tabs", () => findTabs(query, host, query ? limits.tabs : Math.max(limits.tabs, 6))));
-  if (!query) return results.items;
-
-  if (sources.bookmarks) results.addAll(await safely("bookmarks", () => findBookmarks(query, limits.bookmarks)));
-  if (sources.history) results.addAll(await safely("history", () => findHistory(query, limits.history)));
-
-  results.items.unshift({ kind: "search", title: query, action: t("actionSearch") });
-
-  if (features.commands) {
-    const commands = await safely("commands", async () => matchCommands(query, await commandTarget(host, overlay), features.chromeSettings));
-    results.items.splice(1, 0, ...commands);
+  const tabs = sources.tabs ? safely("tabs", () => findTabs(query, host, query ? limits.tabs : Math.max(limits.tabs, 6))) : [];
+  if (!query) {
+    results.addAll(await tabs);
+    return results.items;
   }
+
+  const [tabRows, bookmarks, history, commands] = await Promise.all([
+    tabs,
+    sources.bookmarks ? safely("bookmarks", () => findBookmarks(query, limits.bookmarks)) : [],
+    sources.history ? safely("history", () => findHistory(query, limits.history)) : [],
+    features.commands ? safely("commands", async () => matchCommands(query, await searchTarget(host, overlay), features.chromeSettings)) : [],
+  ]);
+  results.addAll(tabRows);
+  results.addAll(bookmarks);
+  results.addAll(history);
+  results.items.unshift({ kind: "search", title: query, action: t("actionSearch") }, ...commands);
   return results.items;
 }
 
@@ -52,23 +54,16 @@ export async function search(query: string, host: chrome.tabs.Tab, overlay: bool
 async function rankedSearch(query: string, host: chrome.tabs.Tab, overlay: boolean, settings: Settings): Promise<ResultItem[]> {
   const { sources, limits, features } = settings;
   const now = Date.now();
-  const candidates: Candidate<ResultItem>[] = [];
-  const add = async (source: string, find: () => Promise<Candidate<ResultItem>[]>) => {
-    try {
-      candidates.push(...(await find()));
-    } catch (error) {
-      log.error("search", `${source} search failed`, error);
-    }
-  };
-  if (sources.tabs) await add("tabs", () => tabCandidates(host, now));
-  if (sources.bookmarks) await add("bookmarks", () => bookmarkCandidates(query));
-  if (sources.history) await add("history", () => historyCandidates(query, now));
-  if (features.commands) {
-    await add("commands", async () => commandCandidates(await commandTarget(host, overlay), features.chromeSettings));
-  }
+  const [tabs, bookmarks, history, commands, learned] = await Promise.all([
+    sources.tabs ? safely("tabs", () => tabCandidates(host, now)) : [],
+    sources.bookmarks ? safely("bookmarks", () => bookmarkCandidates(query)) : [],
+    sources.history ? safely("history", () => historyCandidates(query, now)) : [],
+    features.commands ? safely("commands", async () => commandCandidates(await searchTarget(host, overlay), features.chromeSettings)) : [],
+    settings.experimental.learned ? learnedBoost(query) : undefined,
+  ]);
+  const candidates = [...tabs, ...bookmarks, ...history, ...commands];
 
-  if (settings.experimental.learned) {
-    const learned = await learnedBoost(query);
+  if (learned) {
     for (const c of candidates) c.learned = learned(choiceKey(c.item) ?? "");
   }
   log.debug("search", `ranking ${kv({ chars: query.length, candidates: candidates.length })}`);
@@ -96,13 +91,17 @@ async function rankedSearch(query: string, host: chrome.tabs.Tab, overlay: boole
  * the whole catalog, without the caps of the ordinary list. Nothing typed after the prefix lists all.
  */
 async function scopedSearch(scope: Scope, rest: string, query: string, host: chrome.tabs.Tab, overlay: boolean, settings: Settings): Promise<ResultItem[]> {
-  const all = commandCandidates(await commandTarget(host, overlay), settings.features.chromeSettings);
+  const all = commandCandidates(await searchTarget(host, overlay), settings.features.chromeSettings);
   const candidates = scope === "commands" ? all : all.filter((c) => c.source === "page" || c.id === "cmd:settings");
   const rows = rest
     ? rank(rest, candidates, { uncapped: true, cyrillicLayout: uiLanguage(settings).startsWith("ru") }).slice(0, 20).map((r) => r.item)
     : candidates.map((c) => c.item);
   // "settings" is also an ordinary word: keep searching the web for it possible.
   return scope === "settings" ? [...rows, { kind: "search", title: query, action: t("actionSearch") }] : rows;
+}
+
+function searchTarget(host: chrome.tabs.Tab, overlay: boolean) {
+  return overlay ? host : commandTarget(host, false);
 }
 
 function uiLanguage(settings: Settings): string {
@@ -146,7 +145,7 @@ async function historyCandidates(query: string, now: number): Promise<Candidate<
 }
 
 /** One failing source (e.g. history API error) must not empty the whole list. */
-async function safely(source: string, find: () => Promise<ResultItem[]>): Promise<ResultItem[]> {
+async function safely<T>(source: string, find: () => Promise<T[]>): Promise<T[]> {
   try {
     return await find();
   } catch (error) {
@@ -172,11 +171,18 @@ class ResultList {
 }
 
 async function findTabs(query: string, host: chrome.tabs.Tab, limit: number): Promise<ResultItem[]> {
-  const tabs = await namedTabs({});
   const action = t("actionSwitchTab");
+  if (!query) {
+    const all = await chrome.tabs.query({});
+    const recent = all.filter(tab => isSearchableTab(tab, host))
+      .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))
+      .slice(0, limit);
+    return (await withTabNames(recent)).map(tab => tabRow(tab, action));
+  }
+  const tabs = await namedTabs({});
   return tabs
     .filter((t) => isSearchableTab(t, host))
-    .map((t) => ({ t, relevance: query ? score(query, t.title, t.url) : 1 }))
+    .map((t) => ({ t, relevance: score(query, t.title, t.url) }))
     .filter((x) => x.relevance > 0)
     .sort((a, b) => b.relevance - a.relevance || (b.t.lastAccessed ?? 0) - (a.t.lastAccessed ?? 0))
     .slice(0, limit)

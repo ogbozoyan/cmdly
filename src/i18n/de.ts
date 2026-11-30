@@ -24,6 +24,7 @@ export const de: Messages = {
   expand: "Aufklappen (Tab)",
   previewHint: "Enter kopieren · Tab zuklappen",
   previewHintMode: "Enter kopieren · Tab zuklappen · Esc zurück zur Suche",
+  clipboardCopied: "In die Zwischenablage kopiert",
   copied: "Kopiert: $1",
   switcherLabel: "Letzte Tabs",
   actionSearch: "Suchen",

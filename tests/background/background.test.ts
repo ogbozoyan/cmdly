@@ -36,3 +36,20 @@ test("a storage failure while learning never breaks opening a row", async () => 
   await assert.doesNotReject(recordChoice("pin", "cmd:pin", { incognito: false } as chrome.tabs.Tab));
   failStorage = false;
 });
+
+test("switcher previews read only the requested regular tabs in the sender's window", async () => {
+  const { switcherThumbnails } = await import("../../src/background/switcher-service.ts");
+  const reads: string[][] = [];
+  Object.assign(chrome, { tabs: { query: async ({ windowId }: { windowId: number }) => {
+    assert.equal(windowId, 17);
+    return [{ id: 2 }, { id: 3, incognito: true }, { id: 5 }];
+  } } });
+  Object.assign(chrome.storage.session, { get: async (keys: string[]) => {
+    reads.push(keys);
+    return { "thumb:2": "preview" };
+  } });
+  const sender = { windowId: 17 } as chrome.tabs.Tab;
+  assert.deepEqual(await switcherThumbnails(sender, [2, 3, 4]), { 2: "preview" });
+  assert.deepEqual(await switcherThumbnails({ ...sender, incognito: true }, [2]), {});
+  assert.deepEqual(reads, [["thumb:2"]]);
+});

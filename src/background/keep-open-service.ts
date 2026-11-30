@@ -1,3 +1,4 @@
+import type { KeepOpenMode } from "../shared/settings.ts";
 import { settingsRepository } from "../shared/settings-repository.ts";
 import { openPalettePageIn } from "./bar-service.ts";
 import { planKeepOpen, type KeepOpenAction, type WindowSnapshot } from "./keep-open-plan.ts";
@@ -13,28 +14,36 @@ import { kv, log } from "../shared/log.ts";
 const DEBOUNCE_MS = 120;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+let mode: KeepOpenMode | undefined;
 let running = false;
 let rerun = false;
 
 /** Subscribes to tab/window events. Called once from background/index.ts. */
 export function watchKeepOpen(): void {
-  const schedule = () => scheduleReconcile();
-  chrome.tabs.onCreated.addListener(schedule);
+  const schedule = () => {
+    if (mode !== "off") scheduleReconcile();
+  };
+  chrome.tabs.onCreated.addListener(tab => isGuardTab(tab) ? scheduleReconcile() : schedule());
   chrome.tabs.onRemoved.addListener(schedule);
   chrome.tabs.onAttached.addListener(schedule);
   chrome.tabs.onDetached.addListener(schedule);
   chrome.tabs.onActivated.addListener(schedule);
   chrome.tabs.onUpdated.addListener((_id, change) => {
-    if (change.url || change.pinned !== undefined) schedule();
+    if (change.url === GUARD_URL) scheduleReconcile();
+    else if (change.url || change.pinned !== undefined) schedule();
   });
   chrome.windows.onCreated.addListener(schedule);
   chrome.windows.onRemoved.addListener(schedule);
-  chrome.runtime.onStartup.addListener(schedule);
-  settingsRepository.onChange(schedule);
-  schedule();
+  chrome.runtime.onStartup.addListener(scheduleReconcile);
+  settingsRepository.onChange(settings => {
+    if (mode === settings.windows.keepOpen) return;
+    mode = settings.windows.keepOpen;
+    scheduleReconcile();
+  });
+  scheduleReconcile();
 }
 
-export function scheduleReconcile(): void {
+function scheduleReconcile(): void {
   clearTimeout(timer);
   timer = setTimeout(reconcile, DEBOUNCE_MS);
 }
@@ -47,9 +56,12 @@ async function reconcile(): Promise<void> {
   }
   running = true;
   try {
-    const { windows } = await settingsRepository.get();
-    const actions = planKeepOpen(await snapshot(), windows.keepOpen);
-    if (actions.length) log.debug("keep-open", `plan ${kv({ mode: windows.keepOpen, actions: actions.map((a) => a.type).join(",") })}`);
+    if (!mode) {
+      const settings = await settingsRepository.get();
+      mode ??= settings.windows.keepOpen;
+    }
+    const actions = planKeepOpen(await snapshot(), mode);
+    if (actions.length) log.debug("keep-open", `plan ${kv({ mode, actions: actions.map((a) => a.type).join(",") })}`);
     for (const action of actions) await apply(action);
     // Our own changes fire tab events too; one follow-up pass confirms a stable state.
     if (actions.length) rerun = true;

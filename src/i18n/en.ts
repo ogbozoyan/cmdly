@@ -35,6 +35,7 @@ export const en = {
   expand: "Expand (Tab)",
   previewHint: "Enter copy · Tab collapse",
   previewHintMode: "Enter copy · Tab collapse · Esc back to search",
+  clipboardCopied: "Copied to clipboard",
   copied: "Copied $1",
   switcherLabel: "Recent tabs",
   actionSearch: "Search",

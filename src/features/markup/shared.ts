@@ -12,7 +12,7 @@ interface MarkupSpec {
   kind: MarkupKind;
   triggers: string[];
   /** How sure we are that the text is this format, 0..1 (see Recognizer.score). */
-  score(text: string): number;
+  score(text: string, ctx: FeatureContext): number;
   theme: ModeTheme;
 }
 

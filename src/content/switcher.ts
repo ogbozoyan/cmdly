@@ -10,7 +10,6 @@ import css from "./switcher.css";
 import { setLanguage, t } from "../i18n/index.ts";
 import { send } from "../shared/messages.ts";
 import type { Settings } from "../shared/settings.ts";
-import { settingsRepository } from "../shared/settings-repository.ts";
 import { fitCount, initialIndex, step, type SwitcherMessage, type SwitcherTab } from "../shared/switcher.ts";
 import { removeUi, showUi } from "../ui/mount.ts";
 
@@ -30,9 +29,8 @@ let current: OpenSwitcher | null = null;
 /** Read ahead of time so opening doesn't wait for storage. */
 let settings: Settings | null = null;
 
-export function watchSwitcherSettings(): void {
-  settingsRepository.get().then((s) => (settings = s));
-  settingsRepository.onChange((s) => (settings = s));
+export function applySwitcherSettings(value: Settings): void {
+  settings = value;
 }
 
 export function handleSwitcherMessage(message: SwitcherMessage): void {
@@ -44,16 +42,10 @@ export function handleSwitcherMessage(message: SwitcherMessage): void {
   if (current) return current.move(message.delta);
   // The modifier is already up: a quick tap means "previous tab", like Arc — no UI at all.
   if ((window as TrackedWindow).__cmdlyModifierHeld === false) {
-    quickSwitch();
+    send({ type: "switch-previous" });
     return;
   }
   current = mount(message.delta === -1);
-}
-
-async function quickSwitch(): Promise<void> {
-  const tabs = await send({ type: "switcher-tabs" });
-  const target = tabs?.[initialIndex(tabs.length)];
-  if (target && target !== tabs[0]) await send({ type: "switch-tab", tabId: target.tabId });
 }
 
 function mount(backwards: boolean): OpenSwitcher {
@@ -91,6 +83,7 @@ function mount(backwards: boolean): OpenSwitcher {
   panel.setAttribute("aria-label", t("switcherLabel"));
 
   let tabs: SwitcherTab[] | null = null;
+  let thumbnails: IntersectionObserver | undefined;
   let index = 0;
   /** Presses that came before the tab list did. */
   let queuedMoves = 0;
@@ -118,6 +111,7 @@ function mount(backwards: boolean): OpenSwitcher {
     if (closed) return;
     closed = true;
     current = null;
+    thumbnails?.disconnect();
     removeUi(host);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("keyup", onKeyUp, true);
@@ -214,26 +208,38 @@ function mount(backwards: boolean): OpenSwitcher {
     const first = backwards ? tabs.length - 1 : initialIndex(tabs.length);
     index = first;
     select(step(first, tabs.length, queuedMoves));
-    if (released) commit();
+    if (released) return commit();
+    if (s?.switcher.thumbnails !== false) {
+      thumbnails = new IntersectionObserver(showThumbnails, { root: panel });
+      for (const card of list.children) thumbnails.observe(card);
+    }
   });
+
+  async function showThumbnails(entries: IntersectionObserverEntry[]): Promise<void> {
+    if (closed) return;
+    const visible = entries.filter(entry => entry.isIntersecting).map(entry => entry.target as HTMLElement);
+    for (const card of visible) thumbnails?.unobserve(card);
+    if (!visible.length) return;
+    const shots = await send({ type: "switcher-thumbnails", tabIds: visible.map(card => Number(card.dataset.tab)) });
+    if (closed || !shots || settings?.switcher.thumbnails === false) return;
+    for (const card of visible) {
+      const shot = shots[Number(card.dataset.tab)];
+      if (!shot) continue;
+      const preview = card.querySelector(".preview")!;
+      preview.classList.remove("empty");
+      preview.replaceChildren(icon(shot, "shot"));
+    }
+  }
 
   function card(tab: SwitcherTab, i: number): HTMLLIElement {
     const li = document.createElement("li");
     li.setAttribute("role", "option");
     li.title = tab.title;
+    li.dataset.tab = String(tab.tabId);
 
     const preview = document.createElement("div");
-    preview.className = "preview";
-    if (tab.thumbnail) {
-      const shot = document.createElement("img");
-      shot.className = "shot";
-      shot.src = tab.thumbnail;
-      shot.alt = "";
-      preview.append(shot);
-    } else {
-      preview.classList.add("empty");
-      preview.append(icon(tab.icon, "big"));
-    }
+    preview.className = "preview empty";
+    preview.append(icon(tab.icon, "big"));
 
     const label = document.createElement("div");
     label.className = "label";

@@ -24,6 +24,7 @@ export const fr: Messages = {
   expand: "Déplier (Tab)",
   previewHint: "Entrée copier · Tab replier",
   previewHintMode: "Entrée copier · Tab replier · Esc retour à la recherche",
+  clipboardCopied: "Copié dans le presse-papiers",
   copied: "Copié : $1",
   switcherLabel: "Onglets récents",
   actionSearch: "Rechercher",

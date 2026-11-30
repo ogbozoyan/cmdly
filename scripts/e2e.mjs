@@ -42,6 +42,7 @@ const DEMO_PAGE = `<!doctype html><html><head><title>Cmdly demo page</title><sty
 
 const server = createServer((req, res) => {
   if (req.url === "/never.js") return; // the page waits for this script forever
+  if (req.url === "/strict") res.setHeader("Content-Security-Policy", "frame-src 'none'; worker-src 'none'");
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   if (req.url === "/loading") {
     // The parser stops at the script in <head>: the tab keeps loading, like a slow page.
@@ -178,6 +179,23 @@ try {
   const page = await openPage(SITE);
   await sleep(1500);
 
+  await check("Escape in fullscreen closes the overlay and restores the page focus", async () => {
+    await page.evaluate(() => {
+      document.querySelector("#field").addEventListener("click", () => document.documentElement.requestFullscreen(), { once: true });
+    });
+    try {
+      await page.click("#field");
+      await page.waitForFunction(() => !!document.fullscreenElement);
+      await openOverlay(page);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector("#cmdly-overlay"));
+      expect(await page.evaluate(() => !!document.fullscreenElement && document.activeElement?.id === "field"),
+        "fullscreen or page focus was lost");
+    } finally {
+      await page.evaluate(async () => { if (document.fullscreenElement) await document.exitFullscreen(); });
+    }
+  });
+
   await check("typing a bare domain opens its HTTPS address", async () => {
     const palette = await openPage(`chrome-extension://${extensionId}/palette.html`);
     try {
@@ -207,6 +225,31 @@ try {
         input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       }, url);
       await palette.waitForFunction((url) => location.href === url, {}, url);
+    } finally {
+      await palette.close();
+      await page.bringToFront();
+    }
+  });
+
+  await check("Enter dismisses the palette before the server replies and restores it on HTTP 204", async () => {
+    const palette = await openPage(`chrome-extension://${extensionId}/palette.html`);
+    const url = SITE + "no-content";
+    try {
+      await palette.setRequestInterception(true);
+      palette.on("request", (request) => {
+        if (request.url() !== url) void request.continue();
+      });
+      const pending = palette.waitForRequest(url);
+      const hidden = await palette.evaluate((url) => {
+        const input = document.querySelector("input");
+        input.value = url;
+        input.dispatchEvent(new Event("input"));
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+        return !document.querySelector(".bar").checkVisibility();
+      }, url);
+      await (await pending).respond({ status: 204 });
+      expect(hidden, "palette still visible after Enter");
+      await palette.waitForFunction(() => document.querySelector("input") === document.activeElement && document.querySelector(".bar").checkVisibility());
     } finally {
       await palette.close();
       await page.bringToFront();
@@ -372,6 +415,34 @@ try {
     await pasteInBar(page, "server:\n  port: 8080\n  hosts:\n    - a.local\n    - b.local\n");
     const titles = await rowTitles(page);
     expect(titles.slice(0, 2).join() === "Format YAML,Convert to JSON", `rows: ${JSON.stringify(titles)}`);
+  });
+
+  await check("large YAML converts on ordinary pages and pages with a strict CSP", async () => {
+    const yaml = Array.from({ length: 2000 }, (_, i) => "sample_" + i + ": " + i).join("\n");
+    for (const path of ["data-preview", "strict"]) {
+      const fixture = await openPage(SITE + path);
+      try {
+        await openOverlay(fixture);
+        await pasteInBar(fixture, yaml);
+        await fixture.waitForFunction(() => {
+          const root = document.querySelector("#cmdly-overlay")?.shadowRoot;
+          return root?.querySelectorAll("li .title")[1]?.textContent.startsWith("Convert to JSON");
+        });
+        await fixture.keyboard.press("ArrowDown");
+        await fixture.keyboard.press("Tab");
+        await fixture.waitForFunction(() => {
+          const root = document.querySelector("#cmdly-overlay")?.shadowRoot;
+          const text = root?.querySelector(".preview:not([hidden]) pre")?.textContent;
+          return text?.includes('"sample_1999": 1999');
+        });
+        await fixture.keyboard.press("Escape");
+        expect((await previewText(fixture)) === null, "preview still open after Escape");
+      } finally {
+        await fixture.close();
+      }
+    }
+    await page.bringToFront();
+    if (!(await page.$("#cmdly-overlay"))) await openOverlay(page);
   });
 
   await check("JWT row expands with readable dates", async () => {

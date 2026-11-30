@@ -16,14 +16,16 @@ export type Request =
   | { type: "open"; item?: ResultItem; text: string; inBackground: boolean; overlay: boolean }
   | { type: "command"; id: string; overlay: boolean; query: string }
   | { type: "newtab-opened" }
-  | { type: "dismiss-page" }
+  | { type: "dismiss-page"; toast?: string }
   | { type: "tab-name"; entry: string }
   | { type: "tab-name-edit"; id: number }
   | { type: "rename-tab"; id: number; name: string }
   | { type: "restore-tab" }
-  | { type: "open-bar" }
+  | { type: "open-bar"; needsController?: boolean }
   | { type: "tab-url" }
   | { type: "switcher-tabs" }
+  | { type: "switch-previous" }
+  | { type: "switcher-thumbnails"; tabIds: number[] }
   | { type: "switch-tab"; tabId: number }
   | { type: "ctrl-state"; held: boolean }
   | { type: "switcher-state"; open: boolean }
@@ -42,7 +44,7 @@ export interface ResponseMap {
   open: void;
   command: CommandResult;
   "newtab-opened": void;
-  "dismiss-page": void;
+  "dismiss-page": boolean;
   "tab-name": string;
   "tab-name-edit": { title: string; sessionOnly: boolean };
   "rename-tab": boolean;
@@ -50,6 +52,8 @@ export interface ResponseMap {
   "open-bar": void;
   "tab-url": string | null;
   "switcher-tabs": SwitcherTab[];
+  "switch-previous": void;
+  "switcher-thumbnails": Record<number, string>;
   "switch-tab": void;
   "ctrl-state": void;
   "switcher-state": void;

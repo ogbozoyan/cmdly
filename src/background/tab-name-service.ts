@@ -81,7 +81,10 @@ export async function editorTitle(id: number): Promise<{ title: string; sessionO
 }
 
 export async function namedTabs(query: chrome.tabs.QueryInfo): Promise<chrome.tabs.Tab[]> {
-  const tabs = await chrome.tabs.query(query);
+  return withTabNames(await chrome.tabs.query(query));
+}
+
+export async function withTabNames(tabs: chrome.tabs.Tab[]): Promise<chrome.tabs.Tab[]> {
   if (!tabs.length) return tabs;
   const names = await chrome.storage.session.get(tabs.map(tab => liveKey(tab.id!)));
   return tabs.map(tab => {

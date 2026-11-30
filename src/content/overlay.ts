@@ -12,9 +12,8 @@ import css from "../../static/ui.css";
 
 const HOST_ID = "cmdly-overlay";
 
-initLogging("overlay");
-
 type HostElement = HTMLElement & { cmdlyClose?: (reason: string) => void };
+type OverlayWindow = Window & { __cmdlyToggleOverlay?: () => void };
 
 function toggleOverlay(): void {
   const existing = document.getElementById(HOST_ID) as HostElement | null;
@@ -41,9 +40,11 @@ function toggleOverlay(): void {
   }
 
   let closed = false;
+  let bar: CommandBar | undefined;
   const close = (restoreFocus = true, reason = "bar") => {
     if (closed) return;
     closed = true;
+    bar?.dispose();
     log.debug("overlay", `closed ${kv({ reason, pageFullscreen: !!document.fullscreenElement, hidden: document.hidden })}`);
     removeUi(host);
     clearInterval(focusTimer);
@@ -80,7 +81,7 @@ function toggleOverlay(): void {
   window.addEventListener("blur", onBlur);
 
   showUi(host);
-  new CommandBar(shadow, { overlay: true, close: () => close() });
+  bar = new CommandBar(shadow, { overlay: true, close: () => close() });
   log.debug("overlay", `opened ${kv({
     pageFullscreen: !!document.fullscreenElement,
     // Window fullscreen can't be read from a page; a viewport as tall as the screen is a hint.
@@ -91,4 +92,14 @@ function toggleOverlay(): void {
   send({ type: "overlay-state", open: true });
 }
 
-toggleOverlay();
+const overlayWindow = window as OverlayWindow;
+if (!overlayWindow.__cmdlyToggleOverlay) {
+  initLogging("overlay");
+  overlayWindow.__cmdlyToggleOverlay = toggleOverlay;
+  chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+    if (message.type === "overlay-toggle") toggleOverlay();
+    else if (message.type !== "overlay-ready") return;
+    reply(true);
+  });
+}
+overlayWindow.__cmdlyToggleOverlay();

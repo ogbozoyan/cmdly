@@ -15,39 +15,39 @@ import { matchesShortcut } from "../shared/shortcuts.ts";
 import { copyText } from "../ui/clipboard.ts";
 import { setLanguage, t } from "../i18n/index.ts";
 import type { SwitcherMessage } from "../shared/switcher.ts";
-import { handleSwitcherMessage, watchSwitcherSettings } from "./switcher.ts";
+import { handleSwitcherMessage, applySwitcherSettings } from "./switcher.ts";
 import { showPageToast } from "../ui/toast.ts";
 import { initLogging } from "../shared/log-runtime.ts";
 import { kv, log } from "../shared/log.ts";
 
-type GuardedWindow = Window & { __cmdlyContent?: boolean; __cmdlyModifierHeld?: boolean };
-
-initLogging("content");
+type GuardedWindow = Window & { __cmdlyContent?: boolean; __cmdlyModifierHeld?: boolean; __cmdlyToggleOverlay?: () => void };
 
 function start(): void {
   // onInstalled re-injects this script into open tabs; don't register twice.
   const w = window as GuardedWindow;
   if (w.__cmdlyContent) return;
   w.__cmdlyContent = true;
+  initLogging("content");
 
   let shortcuts: Settings["shortcuts"] = DEFAULT_SETTINGS.shortcuts;
+  const setCtrlTracking = trackModifiers(w);
   const apply = (s: Settings) => {
     shortcuts = s.shortcuts;
+    setCtrlTracking(s.switcher.ctrlTab);
+    if (window === window.top) applySwitcherSettings(s);
     setLanguage(s.appearance.language);
   };
   settingsRepository.get().then(apply);
   settingsRepository.onChange(apply);
 
   // "Copy page URL" assigned at chrome://extensions/shortcuts: Chrome handles the key, the background asks us.
-  chrome.runtime.onMessage.addListener((message: { type?: string }) => {
+  chrome.runtime.onMessage.addListener((message: { type?: string; text?: string }) => {
     if (window !== window.top) return;
     if (message?.type === "copy-url") copyPageUrl();
+    if (message?.type === "show-toast" && typeof message.text === "string") showPageToast(message.text);
     if (message?.type === "switcher-show" || message?.type === "switcher-release") handleSwitcherMessage(message as SwitcherMessage);
   });
-  if (window === window.top) {
-    watchTabName();
-    watchSwitcherSettings();
-  }
+  if (window === window.top) watchTabName();
   // Diagnostics: a page (video, game) entering or leaving fullscreen, next to what Cmdly did at that moment.
   if (window === window.top) {
     document.addEventListener("fullscreenchange", () => {
@@ -55,17 +55,16 @@ function start(): void {
     });
   }
 
-  trackModifiers(w);
-
   // Capture phase on window = we see the key before any page handler can stop it.
   window.addEventListener("keydown", (e) => {
-    if (e.repeat || e.isComposing) return;
+    if (e.repeat || e.isComposing || !chrome.runtime?.id) return;
 
     // Cmd+T never reaches web pages, so only a custom open shortcut is handled here.
     if (shortcuts.openBar !== `${MOD}+KeyT` && matchesShortcut(e, shortcuts.openBar)) {
       claim(e);
       log.debug("content", `shortcut openBar ${kv({ pageFullscreen: !!document.fullscreenElement })}`);
-      send({ type: "open-bar" });
+      if (window === window.top && w.__cmdlyToggleOverlay) w.__cmdlyToggleOverlay();
+      else send({ type: "open-bar", needsController: window === window.top });
       return;
     }
 
@@ -92,7 +91,8 @@ function start(): void {
  * world) can't tell a quick tap from "still holding the modifier". The page does see the modifier
  * itself go down and up — remember it here. A tap switches to the previous tab without any UI.
  */
-function trackModifiers(w: GuardedWindow): void {
+function trackModifiers(w: GuardedWindow): (enabled: boolean) => void {
+  let trackCtrl = DEFAULT_SETTINGS.switcher.ctrlTab;
   let ctrl = false;
   // The background needs Ctrl to recognise Chrome's own Ctrl+Tab (see switcher-service.ts).
   const reportCtrl = (held: boolean) => {
@@ -102,6 +102,7 @@ function trackModifiers(w: GuardedWindow): void {
   };
   const update = (e: KeyboardEvent) => {
     if (window === window.top) w.__cmdlyModifierHeld = e.ctrlKey || e.altKey || e.metaKey;
+    if (!trackCtrl) return;
     // After Ctrl+Tab the release lands in a tab that never saw Ctrl go down — report it anyway.
     if (e.type === "keyup" && e.key === "Control" && !ctrl) send({ type: "ctrl-state", held: false });
     reportCtrl(e.ctrlKey);
@@ -122,6 +123,10 @@ function trackModifiers(w: GuardedWindow): void {
       reportCtrl(false);
     }, 50);
   });
+  return (enabled) => {
+    trackCtrl = enabled;
+    if (!enabled) reportCtrl(false);
+  };
 }
 
 /** Our shortcut wins over the page's and the browser's handlers for the same keys. */

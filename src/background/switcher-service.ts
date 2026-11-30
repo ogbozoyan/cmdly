@@ -1,8 +1,9 @@
-import { namedTabs } from "./tab-name-service.ts";
+import { withTabNames } from "./tab-name-service.ts";
+import type { Settings } from "../shared/settings.ts";
 import { settingsRepository } from "../shared/settings-repository.ts";
-import { neighbourDirection, recentFirst, thumbnailSize, type SwitcherMessage, type SwitcherTab } from "../shared/switcher.ts";
+import { MAX_SWITCHER_TABS, neighbourDirection, recentFirst, thumbnailSize, type SwitcherMessage, type SwitcherTab } from "../shared/switcher.ts";
 import { favicon } from "./search-service.ts";
-import { canInjectInto, isGuardTab, previousTab } from "./tab-service.ts";
+import { canInjectInto, isGuardTab } from "./tab-service.ts";
 import { kv, log } from "../shared/log.ts";
 
 /**
@@ -30,14 +31,15 @@ const CAPTURE_DELAY_MS = 600;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 /** Previews by tab id; filled from chrome.storage.session after a service worker restart. */
 const thumbs = new Map<number, string>();
-let thumbsLoaded: Promise<void> | null = null;
+let thumbnailGeneration = 0;
+let switcherSettings: Settings["switcher"] | undefined;
 /** Tabs showing the switcher right now — never captured, or the switcher ends up in the preview. */
 const switcherOpenIn = new Set<number>();
 
 /** Tab where Ctrl is down right now, as reported by its content script. */
 let ctrlTab: number | null = null;
 /** lastAccessed of the window's tabs when Ctrl went down — Chrome's brief switch to the neighbour must not count. */
-let accessSnapshot: Map<number, number> | null = null;
+let accessSnapshot: Promise<Map<number, number>> | null = null;
 /** Tab showing a switcher opened by Ctrl+Tab: releasing Ctrl anywhere commits it. */
 let hijackedIn: number | null = null;
 /** Tab whose switcher must order tabs by `accessSnapshot` (kept after Ctrl is released). */
@@ -45,11 +47,12 @@ let snapshotTab: number | null = null;
 
 export async function setCtrlState(sender: chrome.tabs.Tab, held: boolean): Promise<void> {
   if (held) {
+    if (switcherSettings?.ctrlTab === false) return;
     ctrlTab = sender.id ?? null;
-    accessSnapshot = null;
     snapshotTab = null;
-    const tabs = await chrome.tabs.query({ windowId: sender.windowId });
-    if (ctrlTab === sender.id) accessSnapshot = new Map(tabs.map((t) => [t.id!, t.lastAccessed ?? 0]));
+    accessSnapshot = chrome.tabs.query({ windowId: sender.windowId })
+      .then(tabs => new Map(tabs.map(t => [t.id!, t.lastAccessed ?? 0])));
+    await accessSnapshot;
     return;
   }
   // Released — possibly seen by the neighbour Chrome switched to, not by the tab that saw it go down.
@@ -84,6 +87,7 @@ export function setSwitcherState(sender: chrome.tabs.Tab, open: boolean): void {
   if (open) switcherOpenIn.add(sender.id);
   else {
     switcherOpenIn.delete(sender.id);
+    if (snapshotTab === sender.id) snapshotTab = null;
     // Like after any switch: refresh the preview of whatever is on screen now.
     if (sender.active) schedule(sender.id);
   }
@@ -93,13 +97,13 @@ async function onTabActivated({ tabId, windowId }: { tabId: number; windowId: nu
   const from = ctrlTab;
   if (from === null || from === tabId) return;
   // One round of parallel lookups: every extra await here is time the neighbour tab stays on screen.
-  const [settings, a, b, all] = await Promise.all([
+  const [settings, all] = await Promise.all([
     settingsRepository.get(),
-    chrome.tabs.get(from).catch(() => null),
-    chrome.tabs.get(tabId).catch(() => null),
     chrome.tabs.query({ windowId }),
   ]);
-  if (!settings.switcher.ctrlTab || !a || !b || a.windowId !== windowId || !canInjectInto(a)) return;
+  const a = all.find(tab => tab.id === from);
+  const b = all.find(tab => tab.id === tabId);
+  if (!settings.switcher.ctrlTab || !a || !b || !canInjectInto(a)) return;
   const count = all.length;
   const direction = neighbourDirection(a.index, b.index, count);
   if (!direction) return;
@@ -124,7 +128,7 @@ export async function openSwitcher(tab: chrome.tabs.Tab | undefined, delta: 1 | 
   if (!tab?.id) return;
   log.debug("switcher", `open ${kv({ tab: tab.id, delta, injectable: canInjectInto(tab) })}`);
   // chrome:// pages, the Web Store: no UI possible — behave like a quick tap.
-  if (!canInjectInto(tab) || !(await tell(tab.id, { type: "switcher-show", delta }))) return switchToPrevious(tab);
+  if (!canInjectInto(tab) || !(await tell(tab.id, { type: "switcher-show", delta }))) return switchPrevious(tab);
 }
 
 /** Is the command bar on the page? Its picture must not become the preview. Null if scripts can't run. */
@@ -140,22 +144,36 @@ async function overlayOnPage(tabId: number): Promise<boolean | null> {
   }
 }
 
-async function switchToPrevious(tab: chrome.tabs.Tab): Promise<void> {
-  const prev = await previousTab(tab);
-  if (prev?.id) await chrome.tabs.update(prev.id, { active: true });
+function takeSnapshot(sender: chrome.tabs.Tab): Promise<Map<number, number>> | null {
+  if (snapshotTab !== sender.id) return null;
+  snapshotTab = null;
+  return accessSnapshot;
+}
+
+export async function switchPrevious(sender: chrome.tabs.Tab): Promise<void> {
+  const [tabs, snapshot] = await Promise.all([chrome.tabs.query({ windowId: sender.windowId }), takeSnapshot(sender)]);
+  let previous: chrome.tabs.Tab | undefined;
+  let latest = -Infinity;
+  for (const tab of tabs) {
+    if (tab.id === sender.id || isGuardTab(tab)) continue;
+    const time = snapshot?.get(tab.id!) ?? tab.lastAccessed ?? 0;
+    if (time > latest) {
+      previous = tab;
+      latest = time;
+    }
+  }
+  if (previous?.id) await chrome.tabs.update(previous.id, { active: true });
 }
 
 /** Cards for the window of `sender`, most recently used first. */
 export async function switcherTabs(sender: chrome.tabs.Tab): Promise<SwitcherTab[]> {
-  const snapshot = snapshotTab === sender.id ? accessSnapshot : null;
-  const tabs = recentFirst(
-    (await namedTabs({ windowId: sender.windowId }))
-      .filter((t) => !isGuardTab(t))
-      .map((t) => ({ ...t, lastAccessed: snapshot?.get(t.id!) ?? t.lastAccessed }))
-  );
-  const { switcher } = await settingsRepository.get();
-  if (switcher.thumbnails) await loadThumbs();
-  return tabs.map((t) => {
+  const [windowTabs, snapshot] = await Promise.all([chrome.tabs.query({ windowId: sender.windowId }), takeSnapshot(sender)]);
+  const eligible = windowTabs.filter(tab => !isGuardTab(tab));
+  if (snapshot) {
+    for (const tab of eligible) tab.lastAccessed = snapshot.get(tab.id!) ?? tab.lastAccessed;
+  }
+  const named = await withTabNames(recentFirst(eligible));
+  return named.map((t) => {
     const url = t.url || t.pendingUrl || "";
     return {
       tabId: t.id!,
@@ -163,7 +181,6 @@ export async function switcherTabs(sender: chrome.tabs.Tab): Promise<SwitcherTab
       title: t.title || url,
       url,
       icon: favicon(url),
-      thumbnail: switcher.thumbnails ? thumbs.get(t.id!) : undefined,
     };
   });
 }
@@ -191,17 +208,24 @@ export function watchTabSwitches(): void {
     thumbs.delete(tabId);
     chrome.storage.session.remove(THUMB_PREFIX + tabId);
   });
-  settingsRepository.onChange((s) => {
-    if (!s.switcher.thumbnails) clearThumbnails();
-  });
+  const configure = ({ switcher }: Settings) => {
+    const clear = !switcher.thumbnails && switcherSettings?.thumbnails !== false;
+    switcherSettings = switcher;
+    if (!switcher.ctrlTab) ctrlTab = null;
+    if (clear) void clearThumbnails();
+  };
+  settingsRepository.onChange(configure);
+  void settingsRepository.get().then(settings => { if (!switcherSettings) configure(settings); });
 }
 
 function schedule(tabId: number): void {
+  if (switcherSettings?.thumbnails === false) return;
   clearTimeout(timers.get(tabId));
   timers.set(
     tabId,
     setTimeout(async () => {
       timers.delete(tabId);
+      if (switcherSettings?.thumbnails === false) return;
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       if (tab?.active) await captureNow(tab);
     }, CAPTURE_DELAY_MS)
@@ -216,7 +240,8 @@ async function stillActive(tabId: number, windowId: number): Promise<boolean> {
 /** Screenshot → downscaled JPEG in `thumbs`. Skipped while Cmdly's own UI covers the page. */
 async function captureNow(tab: chrome.tabs.Tab): Promise<void> {
   if (!tab.id || tab.incognito || !canInjectInto(tab) || switcherOpenIn.has(tab.id)) return;
-  if (!(await settingsRepository.get()).switcher.thumbnails) return;
+  const generation = thumbnailGeneration;
+  if (!(switcherSettings ?? (await settingsRepository.get()).switcher).thumbnails) return;
   if ((await overlayOnPage(tab.id)) !== false) return;
   const tabId = tab.id;
   // captureVisibleTab shoots whatever is active *now*; the user may have switched during the awaits above,
@@ -232,6 +257,7 @@ async function captureNow(tab: chrome.tabs.Tab): Promise<void> {
   if (!(await stillActive(tabId, tab.windowId))) return;
   try {
     const thumb = await downscale(shot);
+    if (generation !== thumbnailGeneration) return;
     thumbs.set(tabId, thumb);
     await chrome.storage.session.set({ [THUMB_PREFIX + tabId]: thumb });
   } catch (error) {
@@ -240,14 +266,24 @@ async function captureNow(tab: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-function loadThumbs(): Promise<void> {
-  thumbsLoaded ??= chrome.storage.session.get(null).then((all) => {
-    for (const [key, value] of Object.entries(all)) {
-      const id = Number(key.slice(THUMB_PREFIX.length));
-      if (key.startsWith(THUMB_PREFIX) && typeof value === "string" && !thumbs.has(id)) thumbs.set(id, value);
+export async function switcherThumbnails(sender: chrome.tabs.Tab, tabIds: number[]): Promise<Record<number, string>> {
+  if (sender.incognito || !tabIds.length || !(await settingsRepository.get()).switcher.thumbnails) return {};
+  const generation = thumbnailGeneration;
+  const requested = new Set(tabIds.slice(0, MAX_SWITCHER_TABS));
+  const windowTabs = await chrome.tabs.query({ windowId: sender.windowId });
+  const ids = windowTabs.flatMap(tab => tab.id !== undefined && requested.has(tab.id) && !tab.incognito ? [tab.id] : []);
+  const missing = ids.filter(id => !thumbs.has(id));
+  const records = missing.length ? await chrome.storage.session.get(missing.map(id => THUMB_PREFIX + id)) : {};
+  if (generation !== thumbnailGeneration) return {};
+  const result: Record<number, string> = {};
+  for (const id of ids) {
+    const value = thumbs.get(id) ?? records[THUMB_PREFIX + id];
+    if (typeof value === "string") {
+      thumbs.set(id, value);
+      result[id] = value;
     }
-  });
-  return thumbsLoaded;
+  }
+  return result;
 }
 
 async function downscale(dataUrl: string): Promise<string> {
@@ -266,7 +302,9 @@ async function downscale(dataUrl: string): Promise<string> {
 }
 
 async function clearThumbnails(): Promise<void> {
+  thumbnailGeneration++;
   thumbs.clear();
-  const keys = Object.keys(await chrome.storage.session.get(null)).filter((k) => k.startsWith(THUMB_PREFIX));
+  const allKeys = chrome.storage.session.getKeys ? await chrome.storage.session.getKeys() : Object.keys(await chrome.storage.session.get(null));
+  const keys = allKeys.filter(key => key.startsWith(THUMB_PREFIX));
   if (keys.length) await chrome.storage.session.remove(keys);
 }

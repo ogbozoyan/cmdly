@@ -24,6 +24,7 @@ export const ru: Messages = {
   expand: "Развернуть (Tab)",
   previewHint: "Enter — копировать · Tab — свернуть",
   previewHintMode: "Enter — копировать · Tab — свернуть · Esc — назад к поиску",
+  clipboardCopied: "Скопировано в буфер обмена",
   copied: "Скопировано: $1",
   switcherLabel: "Недавние вкладки",
   actionSearch: "Найти",

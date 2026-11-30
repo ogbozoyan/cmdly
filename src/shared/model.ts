@@ -45,6 +45,7 @@ export interface ResultItem {
   commandId?: string;
   /** If set, Enter copies this text instead of navigating. */
   copy?: string;
+  dataOutput?: "json" | "yaml";
   /** Came from the search engine's suggestions (see shared/suggestions.ts). */
   suggestion?: boolean;
   /** If set, the row can be expanded into a viewer panel. */

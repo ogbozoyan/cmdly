@@ -21,8 +21,7 @@ const METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "tr
 
 const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 
-export function parseOpenApi(text: string): OpenApiDoc | null {
-  const data = parseData(text);
+export function parseOpenApi(text: string, data = parseData(text)): OpenApiDoc | null {
   if (!data || Array.isArray(data.value)) return null;
   const spec = data.value as Obj;
   if (spec.asyncapi != null && isObject(spec.channels)) {

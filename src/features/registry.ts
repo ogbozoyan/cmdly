@@ -7,15 +7,12 @@ import { jwtFeature } from "./data-viewer/jwt.ts";
 import { yamlFeature } from "./data-viewer/yaml.ts";
 import { markdownFeature } from "./markup/markdown.ts";
 import { openApiFeature } from "./markup/openapi.ts";
-import { togglePanel } from "./tab/toggle-panel.ts";
+import { parseData } from "../tools/data-formats.ts";
 import { uuidFeature } from "./uuid/uuid.ts";
-import type { Feature, FeatureContext, FeatureId, TabBehavior } from "./types.ts";
+import type { Feature, FeatureContext, FeatureId } from "./types.ts";
 
 /** Order is row order, and breaks a tie between equally sure members of a group. */
 const FEATURES: Feature[] = [openApiFeature, htmlFeature, markdownFeature, uuidFeature, jwtFeature, jsonFeature, yamlFeature];
-
-/** Rows that belong to no feature (Base64 / URL decoders with a JSON preview): Tab still folds their panel. */
-export const FALLBACK_TAB: TabBehavior[] = [togglePanel];
 
 export interface Registry {
   get(id: FeatureId): Feature | undefined;
@@ -32,18 +29,21 @@ export const AUTO_MIN = 0.5;
 export function createRegistry(flags: Features, all: Feature[] = FEATURES): Registry {
   const features = all.filter((f) => f.enabled(flags));
   const byTrigger = (word: string) => features.filter((f) => f.triggers.includes(word.trim().toLowerCase()));
-  // Features without a score are binary: sure when they have rows.
-  const score = (f: Feature, text: string) => f.recognizer.score?.(text) ?? 1;
 
   return {
     get: (id) => features.find((f) => f.id === id),
     byTrigger,
     recognize(text, ctx) {
+      let parsed: ReturnType<typeof parseData> | undefined;
+      const context = { ...ctx, parsedData: ctx.parsedData ?? (() => {
+        if (parsed === undefined) parsed = parseData(text);
+        return parsed;
+      }) };
       const candidates: { feature: Feature; rows: ResultItem[]; score: number }[] = [];
       for (const feature of features) {
-        const sure = score(feature, text);
+        const sure = feature.recognizer.score?.(text, context) ?? 1;
         if (sure < AUTO_MIN) continue;
-        const rows = feature.recognizer.rows(text, ctx);
+        const rows = feature.recognizer.rows(text, context);
         if (rows.length) candidates.push({ feature, rows, score: sure });
       }
       // Inside a group the most certain member wins (registry order breaks ties): an OpenAPI spec is also

@@ -9,6 +9,7 @@
  *
  * Pure: no DOM, no chrome.*; the UI executes the effects the reducer returns.
  */
+import type { ParsedData } from "../tools/data-formats.ts";
 import type { MessageKey } from "../i18n/index.ts";
 import type { ResultItem } from "../shared/model.ts";
 import type { ModeTheme } from "../shared/palette.ts";
@@ -24,6 +25,7 @@ export const COMMON: BarState = { kind: "common" };
 /** What the features may read from the settings. */
 export interface FeatureContext {
   features: Features;
+  parsedData?: () => ParsedData | null;
   /** Remembered tool choices, e.g. the UUID version. */
   tools: Settings["tools"];
 }
@@ -35,7 +37,7 @@ export interface Recognizer {
    * binary (it has rows or it doesn't). The registry shows a row only above a bar (AUTO_MIN, or the lower
    * PREFIX_MIN after the feature's own trigger word) and, inside a group, only the highest score.
    */
-  score?(text: string): number;
+  score?(text: string, ctx: FeatureContext): number;
   rows(text: string, ctx: FeatureContext): ResultItem[];
 }
 

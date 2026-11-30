@@ -22,6 +22,7 @@ npm test             # unit tests (node:test, no browser)
 npm run check        # typecheck + test + build — run before every commit
 npm run e2e          # real Chrome smoke test, needs CHROME_PATH (see scripts/e2e.mjs)
 npm run e2e -- --screenshots   # also refreshes docs/screenshots/
+node scripts/perf.mjs [dist] [--fresh | --startup]   # local latency measurements, needs CHROME_PATH
 npm run demo         # re-record docs/demo/*.gif (CHROME_PATH + ffmpeg)
 npm run package      # check + zip dist/ → cmdly.zip for the Chrome Web Store
 npm run release      # bump version (patch | -- minor | -- major), commit, tag vX.Y.Z, push
@@ -44,6 +45,8 @@ npm run release      # bump version (patch | -- minor | -- major), commit, tag v
 After `npm run build`, reload the extension at `chrome://extensions` (↻) and refresh open tabs.
 
 ## Architecture
+
+For the reasons behind overlay loading, input processing, thumbnail delivery and palette dismissal, see [ADR 0001 — Command bar and tab switcher latency](docs/adr/0001-command-bar-and-tab-switcher-latency.md).
 
 Think of it as a small backend + frontend in one package:
 
@@ -78,7 +81,7 @@ content.js (every page) ─▶ ⇧⌘C copy URL · ⌘Z reopen tab · custom "op
 tab/window events ─▶ keep-open-service ─▶ planKeepOpen (pure) ─▶ add/remove pinned guard, open bar
 ```
 
-- **Overlay** = the bar injected into a web page inside a shadow root (`src/content/overlay.ts`).
+- **Overlay** = the bar mounted in a shadow root by a controller loaded once per document (`src/content/overlay.ts`). Subsequent commands message the controller. A custom shortcut in the top frame calls it directly.
 - **Fullscreen** (`src/ui/mount.ts`): Chrome draws a fullscreen element (video, player) above the whole page, so the
   bar, switcher and toasts go through `showUi()` / `removeUi()`: inside a fullscreen player container, or in a modal
   `<dialog>` over a fullscreen `<video>` / `<iframe>`. A new UI host that must show during fullscreen goes through it too.
@@ -89,8 +92,8 @@ tab/window events ─▶ keep-open-service ─▶ planKeepOpen (pure) ─▶ add
   forbids scripts (chrome://, Web Store).
 - The UI never calls `chrome.tabs` etc. directly — it sends a typed message (`send()` in
   `src/shared/messages.ts`) and the background does the work.
-- Instant results (calculator, UUID, encoders, JWT, JSON/YAML) are computed in the UI by
-  `src/tools/local-results.ts`; tabs/bookmarks/history/commands come from `search-service.ts`.
+- The bar loads the packaged analysis module on first use. Large inputs normally run in a dedicated worker hosted by an extension frame. JSON/YAML conversion runs on preview or copy.
+  Tabs, bookmarks, history and commands come from `search-service.ts`.
   Tool rows go first, but the regular results (web search, tabs, history) are always shown below them.
 - **Markup preview** (`tools/markup.ts`, `markdown.ts`, `openapi.ts`; AsyncAPI documents pasted into the same `swagger` mode go to
   `asyncapi.ts`, both on the shared `api-schema.ts`): the rendered preview exists only inside a mode
@@ -109,7 +112,7 @@ tab/window events ─▶ keep-open-service ─▶ planKeepOpen (pure) ─▶ add
   (HTML, Markdown, OpenAPI: own view and palette), `data-viewer/` (JSON, YAML, JWT: a code panel),
   `uuid/` (Tab cycles the version). Rows produced by a feature carry its id (`ResultItem.feature`),
   which is how Tab finds the owner; the calculator and encoders stay in `tools/local-results.ts`
-  and rows without a feature fall back to `FALLBACK_TAB`. Esc inside a feature goes back to the
+  and rows without a feature fall back to `togglePanel`. Esc inside a feature goes back to the
   ordinary bar and keeps the text.
 - A row with `preview` (see `Preview` in `model.ts`) gets an expand button; <kbd>Tab</kbd> opens the
   viewer panel under the results (`CommandBar.renderPreview`, highlighting in `src/ui/highlight.ts`).
@@ -125,7 +128,7 @@ tab/window events ─▶ keep-open-service ─▶ planKeepOpen (pure) ─▶ add
   (`shared/switcher.ts`), not a script injection, so it opens without lag. `Settings.switcher.overflow`:
   `fit` (default: only the cards that fit, at most 5 — `fitCount`), `scroll` (one line) or `wrap` (rows).
   The `tab-switcher` command (`⌃Q`) does the same without the flash. MRU order uses a `lastAccessed` snapshot taken on Ctrl down, so the neighbour's
-  brief activation doesn't count. Previews: `captureVisibleTab` after activation → downscaled JPEG in
+  brief activation doesn't count. A quick tap activates the previous tab directly. Visible cards request thumbnails after their titles appear. Previews: `captureVisibleTab` after activation → downscaled JPEG in
   `chrome.storage.session` (`thumb:<tabId>`), never in incognito, never while Cmdly UI is on screen.
 - **Bar state** (`bar-state-service.ts`, `chrome.storage.session`): the typed text is a draft that
   survives closing the bar and reloads until something is run (then `clearDraft`); an overlay that
@@ -175,8 +178,7 @@ tab/window events ─▶ keep-open-service ─▶ planKeepOpen (pure) ─▶ add
   properties (tests run through Node's type stripping — `erasableSyntaxOnly` enforces this).
 - Imports use explicit `.ts` extensions.
 - `src/tools/` and pure parts of `src/shared/` must not touch `chrome.*` — they are unit-tested in Node.
-- Every bundle in `dist/` is self-contained (content scripts can't import modules). Entry points
-  are listed in `scripts/build.mjs`.
+- Content script entry points are classic scripts. The bar dynamically imports the packaged `analysis.js` via an extension URL. Builds and entry points are listed in `scripts/build.mjs`.
 - Never hard-code company/internal URLs: the repo is public. User-specific values go to Settings.
 - Privacy: no analytics, nothing goes to the developer. The only network request is search
   suggestions (`background/suggest-service.ts`, toggle `sources.suggestions`): no cookies, never in
