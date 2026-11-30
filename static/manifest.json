@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "short_name": "Cmdly",
-  "version": "4.21.0",
+  "version": "4.22.0",
   "default_locale": "en",
   "description": "__MSG_extDescription__",
   "icons": {
@@ -73,7 +73,9 @@
       "description": "__MSG_commandOpenBar__"
     },
     "restore-tab": {
-      "suggested_key": { "mac": "Command+Z" },
+      "suggested_key": {
+        "mac": "Command+Z"
+      },
       "description": "__MSG_cmdReopen__"
     },
     "copy-url": {
