@@ -2,6 +2,7 @@
  * Background service worker — entry point. Only wires Chrome events to services;
  * all logic lives in the *-service.ts files.
  */
+import { watchTabNames } from "./tab-name-service.ts";
 import type { Request } from "../shared/messages.ts";
 import { openBar } from "./bar-service.ts";
 import { watchBarState } from "./bar-state-service.ts";
@@ -18,6 +19,7 @@ startLogging();
 
 // Diagnostics: window states and tab switches, to see what Chrome did after each action.
 watchWindows();
+watchTabNames();
 
 // "Keep window open": closing the last tab doesn't close the window.
 watchKeepOpen();
@@ -31,6 +33,9 @@ watchTabSwitches();
 // Messages from the command bar, content scripts and extension pages.
 chrome.runtime.onMessage.addListener((request: Request, sender, sendResponse) => {
   if (!sender.tab) return false;
+  if ((request.type === "rename-tab" || request.type === "tab-name-edit") &&
+      sender.url?.split("?")[0] !== chrome.runtime.getURL("rename-tab.html")) return false;
+  if (request.type === "tab-name" && sender.frameId !== 0) return false;
   route(request, sender.tab).then(sendResponse, (error) => {
     log.error("router", `${request.type} failed`, error);
     sendResponse(null);

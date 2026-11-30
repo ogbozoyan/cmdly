@@ -16,6 +16,11 @@ export const en = {
   extName: "Cmdly — Command Bar",
   extDescription:
     "A productivity command bar for Chrome: search tabs, history and bookmarks, run commands, calculate and decode — on Cmd+T.",
+  renameTab: "Rename Tab…",
+  restoreTabTitle: "Restore original title",
+  saveTabName: "Save",
+  tabNameSessionOnly: "On this page, the name appears only in Cmdly until the tab closes.",
+  tabNameFailed: "Could not update this tab.",
   actionTitle: "Open Cmdly",
   commandOpenBar: "Open the command bar — assign ⌘T / Ctrl+T here",
   commandCopyUrl: "Copy the page URL — works on any page, even when focus is in the address bar",

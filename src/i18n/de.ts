@@ -6,6 +6,11 @@ export const de: Messages = {
   extName: "Cmdly — Befehlsleiste",
   extDescription:
     "Befehlsleiste für Chrome: Tabs, Verlauf und Lesezeichen durchsuchen, Befehle ausführen, rechnen und dekodieren — mit Cmd+T.",
+  renameTab: "Tab umbenennen…",
+  restoreTabTitle: "Originaltitel wiederherstellen",
+  saveTabName: "Speichern",
+  tabNameSessionOnly: "Auf dieser Seite erscheint der Name nur in Cmdly, bis der Tab geschlossen wird.",
+  tabNameFailed: "Der Tab konnte nicht geändert werden.",
   actionTitle: "Cmdly öffnen",
   commandOpenBar: "Befehlsleiste öffnen — hier ⌘T / Strg+T zuweisen",
   commandCopyUrl: "Seiten-URL kopieren — funktioniert überall, auch wenn die Adressleiste aktiv ist",

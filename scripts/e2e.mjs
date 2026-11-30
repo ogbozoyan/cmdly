@@ -178,6 +178,37 @@ try {
   const page = await openPage(SITE);
   await sleep(1500);
 
+  await check("renaming a tab survives restore and leaves a new tab at the same URL alone", async () => {
+    const url = SITE + "rename";
+    const source = await openPage(url);
+    const id = await tabIdOf(source);
+    const editor = await openPage(`chrome-extension://${extensionId}/rename-tab.html?tab=${id}`);
+    await editor.setViewport({ width: 410, height: 150, deviceScaleFactor: 2 });
+    await editor.waitForFunction(() => document.querySelector("input").value === "Cmdly demo page");
+    await editor.type("input", "Engineering notes");
+    await shot(editor, "rename-tab");
+    await editor.keyboard.press("Enter");
+    await source.waitForFunction(() => document.title === "Engineering notes");
+    await source.close();
+
+    const fresh = await openPage(url);
+    const restored = await inWorker(async (url) => {
+      const session = (await chrome.sessions.getRecentlyClosed()).find(s => s.tab?.url === url);
+      return (await chrome.sessions.restore(session.tab.sessionId)).tab.id;
+    }, url);
+    const target = await browser.waitForTarget(t => t !== fresh.target() && t.url() === url);
+    const reopened = await target.page();
+    await reopened.waitForFunction(() => document.title === "Engineering notes");
+    expect(await fresh.title() === "Cmdly demo page", "a fresh tab picked up the saved name");
+    const reset = await openPage(`chrome-extension://${extensionId}/rename-tab.html?tab=${restored}`);
+    await reset.waitForFunction(() => document.querySelector("input").value === "Engineering notes");
+    await reset.click("#reset");
+    await reopened.waitForFunction(() => document.title === "Cmdly demo page");
+    await reopened.close();
+    await fresh.close();
+    await page.bringToFront();
+  });
+
   await check("overlay opens over the page and lists open tabs", async () => {
     await openOverlay(page);
     const titles = await rowTitles(page);

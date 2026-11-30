@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: October 25, 2026_
+_Last updated: November 30, 2026_
 
 Cmdly is a command bar for Chrome. It is designed to work entirely inside your browser.
 
@@ -12,9 +12,11 @@ in the command bar at the moment you search.
 
 ## Data Cmdly stores
 
-Only your Cmdly settings (enabled features, shortcuts, appearance). They are saved with
+Your Cmdly settings (enabled features, shortcuts, appearance). They are saved with
 `chrome.storage.sync`, which Chrome may sync between your own devices when Chrome Sync is on.
 You can export, import or reset them on the settings page.
+
+Custom tab names and opaque navigation entry identifiers are saved locally for session restoration. Incognito names stay in memory. Restoring the original title clears the saved name. A custom title applied to a web page is visible to that page.
 
 Text you typed into the bar but didn't run is kept in Chrome's in-memory session storage for
 up to 10 minutes, so it is still there if the bar closes or the page reloads. It never touches disk
@@ -63,8 +65,9 @@ exactly as if you typed them into the address bar.
 | `sessions` | Reopen recently closed tabs (`⌘Z`) |
 | `search` | Run web searches with your default search engine |
 | `favicon` | Show site icons next to results |
+| `contextMenus` | Add Rename Tab to the tab context menu |
 | `scripting`, host access to all sites | Show the command bar on top of the page you're on and handle shortcuts there; request search suggestions |
-| `storage` | Save your settings |
+| `storage` | Save settings and custom tab names |
 | host access to all sites (`captureVisibleTab`) | Tab switcher previews (see above) |
 | `clipboardWrite` | Copy the page URL with a Chrome-level shortcut, even when the page isn't focused |
 

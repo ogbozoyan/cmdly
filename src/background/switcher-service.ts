@@ -1,3 +1,4 @@
+import { namedTabs } from "./tab-name-service.ts";
 import { settingsRepository } from "../shared/settings-repository.ts";
 import { neighbourDirection, recentFirst, thumbnailSize, type SwitcherMessage, type SwitcherTab } from "../shared/switcher.ts";
 import { favicon } from "./search-service.ts";
@@ -148,7 +149,7 @@ async function switchToPrevious(tab: chrome.tabs.Tab): Promise<void> {
 export async function switcherTabs(sender: chrome.tabs.Tab): Promise<SwitcherTab[]> {
   const snapshot = snapshotTab === sender.id ? accessSnapshot : null;
   const tabs = recentFirst(
-    (await chrome.tabs.query({ windowId: sender.windowId }))
+    (await namedTabs({ windowId: sender.windowId }))
       .filter((t) => !isGuardTab(t))
       .map((t) => ({ ...t, lastAccessed: snapshot?.get(t.id!) ?? t.lastAccessed }))
   );

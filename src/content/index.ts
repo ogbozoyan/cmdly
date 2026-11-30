@@ -6,6 +6,7 @@
  * The top frame also hosts the tab switcher (content/switcher.ts).
  * Shortcuts are configured on the options page and stored in Settings.shortcuts.
  */
+import { watchTabName } from "./tab-name.ts";
 import { send } from "../shared/messages.ts";
 import { MOD } from "../shared/platform.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts";
@@ -43,7 +44,10 @@ function start(): void {
     if (message?.type === "copy-url") copyPageUrl();
     if (message?.type === "switcher-show" || message?.type === "switcher-release") handleSwitcherMessage(message as SwitcherMessage);
   });
-  if (window === window.top) watchSwitcherSettings();
+  if (window === window.top) {
+    watchTabName();
+    watchSwitcherSettings();
+  }
   // Diagnostics: a page (video, game) entering or leaving fullscreen, next to what Cmdly did at that moment.
   if (window === window.top) {
     document.addEventListener("fullscreenchange", () => {

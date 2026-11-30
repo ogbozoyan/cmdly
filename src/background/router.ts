@@ -11,6 +11,7 @@ import { open } from "./navigation-service.ts";
 import { search } from "./search-service.ts";
 import { suggest } from "./suggest-service.ts";
 import { setCtrlState, setSwitcherState, switchTab, switcherTabs } from "./switcher-service.ts";
+import { nameForEntry, editTabName, editorTitle } from "./tab-name-service.ts";
 import { restoreClosedTab } from "./tab-service.ts";
 
 /**
@@ -37,6 +38,7 @@ export async function route(request: Request, sender: chrome.tabs.Tab): Promise<
 
 async function dispatch(request: Request, sender: chrome.tabs.Tab): Promise<ResponseMap[Request["type"]]> {
   // The log is answered first: it must work even when settings can't be read.
+  if (request.type === "tab-name") return nameForEntry(sender, request.entry);
   if (request.type === "log") return recordLog(request.entry);
   if (request.type === "log-get") return readLog();
   if (request.type === "log-clear") return clearLog();
@@ -68,6 +70,10 @@ async function dispatch(request: Request, sender: chrome.tabs.Tab): Promise<Resp
       return handleNewTab(sender);
     case "dismiss-page":
       return dismissPalettePage(sender);
+    case "rename-tab":
+      return editTabName(request.id, request.name);
+    case "tab-name-edit":
+      return editorTitle(request.id);
     case "restore-tab":
       return restoreClosedTab();
     case "open-bar":

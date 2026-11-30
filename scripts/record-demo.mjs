@@ -116,7 +116,7 @@ async function openBar() {
   await sleep(250);
   const tabId = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].id);
   await worker.evaluate((id) => chrome.scripting.executeScript({ target: { tabId: id }, files: ["overlay.js"] }), tabId);
-  await page.waitForFunction(() => document.getElementById("cmdly-overlay")?.style.visibility === "visible");
+  await page.waitForFunction(() => document.getElementById("cmdly-overlay")?.shadowRoot?.querySelector("input"));
   await sleep(500);
 }
 
@@ -159,7 +159,10 @@ async function clearInput() {
 }
 
 async function closeBar() {
-  if (await page.$("#cmdly-overlay")) await page.evaluate(() => document.getElementById("cmdly-overlay").cmdlyClose?.() ?? document.getElementById("cmdly-overlay").remove());
+  if (await page.$("#cmdly-overlay")) {
+    const id = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, SITE);
+    await worker.evaluate(tabId => chrome.scripting.executeScript({ target: { tabId }, files: ["overlay.js"] }), id);
+  }
   await sleep(300);
 }
 

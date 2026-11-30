@@ -1,3 +1,4 @@
+import { namedTabs } from "./tab-name-service.ts";
 import { t } from "../i18n/index.ts";
 import type { ResultItem } from "../shared/model.ts";
 import { settingsRepository } from "../shared/settings-repository.ts";
@@ -129,7 +130,7 @@ const titleAndUrl = (title: string, url: string): Field[] => [
 
 async function tabCandidates(host: chrome.tabs.Tab, now: number): Promise<Candidate<ResultItem>[]> {
   const action = t("actionSwitchTab");
-  return (await chrome.tabs.query({})).filter((tab) => isSearchableTab(tab, host)).map((tab) => {
+  return (await namedTabs({})).filter((tab) => isSearchableTab(tab, host)).map((tab) => {
     const item = tabRow(tab, action);
     return {
       item, source: "tab", fields: titleAndUrl(item.title, tab.url!), title: item.title, id: tab.url!,
@@ -184,7 +185,7 @@ class ResultList {
 }
 
 async function findTabs(query: string, host: chrome.tabs.Tab, limit: number): Promise<ResultItem[]> {
-  const tabs = await chrome.tabs.query({});
+  const tabs = await namedTabs({});
   const action = t("actionSwitchTab");
   return tabs
     .filter((t) => isSearchableTab(t, host))

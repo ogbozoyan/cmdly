@@ -17,6 +17,9 @@ export type Request =
   | { type: "command"; id: string; overlay: boolean; query: string }
   | { type: "newtab-opened" }
   | { type: "dismiss-page" }
+  | { type: "tab-name"; entry: string }
+  | { type: "tab-name-edit"; id: number }
+  | { type: "rename-tab"; id: number; name: string }
   | { type: "restore-tab" }
   | { type: "open-bar" }
   | { type: "tab-url" }
@@ -40,6 +43,9 @@ export interface ResponseMap {
   command: CommandResult;
   "newtab-opened": void;
   "dismiss-page": void;
+  "tab-name": string;
+  "tab-name-edit": { title: string; sessionOnly: boolean };
+  "rename-tab": boolean;
   "restore-tab": void;
   "open-bar": void;
   "tab-url": string | null;
