@@ -185,8 +185,7 @@ export class CommandBar {
     const previous = keepActive ? this.active : 0;
     this.items = [];
     this.active = 0;
-    this.list.replaceChildren();
-    this.renderPreview();
+    this.list.inert = true;
     await this.initialized;
     if (id !== this.requestId) return;
 
@@ -214,30 +213,47 @@ export class CommandBar {
       this.draw(local, 0);
       return;
     }
-    if (local.length) this.draw(local, Math.min(previous, local.length - 1));
+    if (local.length) this.draw(local, Math.min(previous, local.length - 1), "all");
     if (id !== this.requestId) return;
-    const suggestions = analyzed && !local.length ? this.suggest(query, id) : null;
+    const suggestions = analyzed && !local.length && query && this.settings.sources.suggestions ? this.suggest(query, id) : null;
     const results = (await remote) ?? [];
     if (id !== this.requestId) return;
     const items = withWebSearch([...local, ...results], query);
     if (local.length) {
       this.items = items;
+      while (this.list.children.length > local.length) this.list.lastElementChild!.remove();
       this.list.append(...items.slice(local.length).map((item, index) => this.renderRow(item, local.length + index)));
     } else {
-      this.draw(items, Math.min(previous, Math.max(items.length - 1, 0)));
+      this.draw(items, Math.min(previous, Math.max(items.length - 1, 0)), suggestions ? "suggestions" : undefined);
     }
 
     // Suggestions arrive later (network); tabs and history are already on screen.
     const rows = (await suggestions) ?? [];
-    if (id !== this.requestId || !rows.length) return;
+    if (id !== this.requestId) return;
+    if (!rows.length) {
+      this.list.querySelectorAll("li[inert]").forEach(row => row.remove());
+      return;
+    }
     const selected = this.items[this.active];
     const merged = withSuggestions(this.items, rows, this.settings.suggest.position);
     this.draw(merged, this.active === 0 ? 0 : Math.max(merged.indexOf(selected), 0));
   }
 
-  private draw(items: ResultItem[], active: number): void {
+  private draw(items: ResultItem[], active: number, keepTail?: "all" | "suggestions"): void {
     this.items = items;
-    this.list.replaceChildren(...items.map((item, i) => this.renderRow(item, i)));
+    const rows = items.map((item, index) => this.renderRow(item, index));
+    if (keepTail) {
+      const remaining = Array.from(this.list.querySelectorAll<HTMLLIElement>("li")).slice(rows.length)
+        .filter(row => keepTail === "all" || row.hasAttribute("data-suggestion"));
+      for (const row of remaining) {
+        row.inert = true;
+        row.classList.remove("active");
+      }
+      this.list.replaceChildren(...rows, ...remaining);
+    } else {
+      this.list.replaceChildren(...rows);
+    }
+    this.list.inert = false;
     this.setActive(active);
     this.waiting = false;
     const pending = this.deferredKey;
@@ -259,7 +275,6 @@ export class CommandBar {
 
   /** Short pause first: fast typing sends only the last query, not every letter. */
   private async suggest(query: string, id: number): Promise<ResultItem[] | null> {
-    if (!this.settings.sources.suggestions || !query) return null;
     await new Promise((resolve) => setTimeout(resolve, 120));
     if (id !== this.requestId) return null;
     return send({ type: "suggest", query });
@@ -267,6 +282,7 @@ export class CommandBar {
 
   private renderRow(item: ResultItem, index: number): HTMLLIElement {
     const li = document.createElement("li");
+    li.toggleAttribute("data-suggestion", !!item.suggestion);
     li.append(this.renderIcon(item), this.renderTitle(item));
 
     if (item.variant) {
@@ -346,7 +362,10 @@ export class CommandBar {
 
   private setActive(index: number): void {
     this.list.children[this.active]?.classList.remove("active");
-    if (!this.items.length) return;
+    if (!this.items.length) {
+      this.renderPreview();
+      return;
+    }
     this.active = (index + this.items.length) % this.items.length;
     this.list.children[this.active]?.classList.add("active");
     this.list.children[this.active]?.scrollIntoView({ block: "nearest" });
@@ -633,6 +652,15 @@ export class CommandBar {
       this.render();
     });
 
+    const escape = () => this.dispatch({ type: "escape", input: this.input.value, row: this.rowInfo(), previewOpen: this.previewOpen });
+    let escapePressed = false;
+    this.input.addEventListener("blur", () => { escapePressed = false; });
+    this.input.addEventListener("keyup", (e) => {
+      if (e.key !== "Escape" || !escapePressed) return;
+      escapePressed = false;
+      e.preventDefault();
+      escape();
+    });
     this.input.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
       const key = e.key;
@@ -656,7 +684,7 @@ export class CommandBar {
         this.whenReady(() => this.dispatch({ type: "tab", input: this.input.value, row: this.rowInfo() }));
       } else if (key === "Escape") {
         e.preventDefault();
-        this.dispatch({ type: "escape", input: this.input.value, row: this.rowInfo(), previewOpen: this.previewOpen });
+        if (!e.repeat) escapePressed = true;
       }
     });
 

@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, fromImportFile, toExportFile, type Settings } from ".
 import { settingsRepository } from "../shared/settings-repository.ts";
 import { bugReportUrl, describeEnvironment, featureRequestUrl } from "../shared/feedback.ts";
 import { formatReport, logFileName } from "../shared/log.ts";
+import { handleUndoClose } from "../ui/undo-close.ts";
 import { LogView } from "./log-view.ts";
 import { send } from "../shared/messages.ts";
 import { IS_MAC } from "../shared/platform.ts";
@@ -178,6 +179,7 @@ function applyFilter(): void {
 window.addEventListener("hashchange", () => !find.value && showPanel());
 find.addEventListener("input", applyFilter);
 document.addEventListener("keydown", (e) => {
+  if (settings && !recording) handleUndoClose(e, settings.shortcuts.undoClose);
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
   if (e.key === "/" && !typing && !recording) {
     e.preventDefault();

@@ -16,6 +16,8 @@ export const en = {
   extName: "Cmdly — Command Bar",
   extDescription:
     "A productivity command bar for Chrome: search tabs, history and bookmarks, run commands, calculate and decode — on Cmd+T.",
+  tabNameBefore: "Before",
+  tabNameAfter: "After",
   renameTab: "Rename Tab…",
   restoreTabTitle: "Restore original title",
   saveTabName: "Save",

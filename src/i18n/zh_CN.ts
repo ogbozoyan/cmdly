@@ -5,6 +5,8 @@ export const zh_CN: Messages = {
 
   extName: "Cmdly — 命令栏",
   extDescription: "Chrome 效率命令栏：搜索标签页、历史记录和书签，执行命令、计算和解码 — 按 Cmd+T 即可。",
+  tabNameBefore: "更改前",
+  tabNameAfter: "更改后",
   renameTab: "重命名标签页…",
   restoreTabTitle: "恢复原标题",
   saveTabName: "保存",

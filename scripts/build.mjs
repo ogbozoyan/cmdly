@@ -12,6 +12,7 @@ const entryPoints = {
   background: "src/background/index.ts", // service worker
   overlay: "src/content/overlay.ts", // injected on demand: the command bar over a page
   content: "src/content/index.ts", // always-on content script: keyboard shortcuts, tab switcher
+  "rename-overlay": "src/content/rename-overlay.ts",
   "rename-tab": "src/pages/rename-tab.ts",
   palette: "src/pages/palette.ts", // standalone command bar page
   newtab: "src/pages/newtab.ts", // Cmd+T handler

@@ -6,6 +6,8 @@ export const fr: Messages = {
   extName: "Cmdly — Barre de commandes",
   extDescription:
     "Barre de commandes pour Chrome : cherchez onglets, historique et favoris, lancez des commandes, calculez et décodez — avec Cmd+T.",
+  tabNameBefore: "Avant",
+  tabNameAfter: "Après",
   renameTab: "Renommer l’onglet…",
   restoreTabTitle: "Rétablir le titre initial",
   saveTabName: "Enregistrer",

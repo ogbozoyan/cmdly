@@ -18,8 +18,8 @@ export type Request =
   | { type: "newtab-opened" }
   | { type: "dismiss-page"; toast?: string }
   | { type: "tab-name"; entry: string }
-  | { type: "tab-name-edit"; id: number }
-  | { type: "rename-tab"; id: number; name: string }
+  | { type: "tab-name-edit"; id?: number }
+  | { type: "rename-tab"; id?: number; name: string }
   | { type: "restore-tab" }
   | { type: "open-bar"; needsController?: boolean }
   | { type: "tab-url" }
@@ -64,6 +64,11 @@ export interface ResponseMap {
 }
 
 /** Typed wrapper around chrome.runtime.sendMessage. Resolves to null if the background failed. */
-export function send<R extends Request>(request: R): Promise<ResponseMap[R["type"]] | null> {
-  return chrome.runtime.sendMessage(request).catch(() => null);
+export async function send<R extends Request>(request: R): Promise<ResponseMap[R["type"]] | null> {
+  try {
+    if (!chrome.runtime?.id) return null;
+    return await chrome.runtime.sendMessage(request);
+  } catch {
+    return null;
+  }
 }

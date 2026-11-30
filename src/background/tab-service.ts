@@ -32,13 +32,15 @@ export function canInjectInto(tab: chrome.tabs.Tab | undefined): boolean {
  */
 export async function restoreClosedTab(): Promise<void> {
   const sessions = await chrome.sessions.getRecentlyClosed({ maxResults: 25 });
-  const entry = sessions.find((s) => s.window || (s.tab && !isCmdlyTab(s.tab)));
+  const entry = sessions.find((s) => s.window || (s.tab && !isTransientTab(s.tab)));
   const sessionId = entry?.tab?.sessionId ?? entry?.window?.sessionId;
   log.debug("tabs", `reopen closed ${kv({ recent: sessions.length, found: entry ? (entry.window ? "window" : "tab") : "none" })}`);
   if (sessionId) await chrome.sessions.restore(sessionId);
 }
 
-function isCmdlyTab(tab: chrome.tabs.Tab): boolean {
+function isTransientTab(tab: chrome.tabs.Tab): boolean {
   const url = tab.url ?? tab.pendingUrl ?? "";
-  return url.startsWith("chrome://newtab") || url.startsWith(chrome.runtime.getURL(""));
+  const page = url.split(/[?#]/, 1)[0];
+  if (page === chrome.runtime.getURL("options.html")) return false;
+  return page.startsWith("chrome://newtab") || page.startsWith(chrome.runtime.getURL(""));
 }

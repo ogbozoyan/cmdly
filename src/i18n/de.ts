@@ -6,6 +6,8 @@ export const de: Messages = {
   extName: "Cmdly — Befehlsleiste",
   extDescription:
     "Befehlsleiste für Chrome: Tabs, Verlauf und Lesezeichen durchsuchen, Befehle ausführen, rechnen und dekodieren — mit Cmd+T.",
+  tabNameBefore: "Vorher",
+  tabNameAfter: "Nachher",
   renameTab: "Tab umbenennen…",
   restoreTabTitle: "Originaltitel wiederherstellen",
   saveTabName: "Speichern",

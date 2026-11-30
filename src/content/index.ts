@@ -12,6 +12,7 @@ import { MOD } from "../shared/platform.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts";
 import { settingsRepository } from "../shared/settings-repository.ts";
 import { matchesShortcut } from "../shared/shortcuts.ts";
+import { handleUndoClose } from "../ui/undo-close.ts";
 import { copyText } from "../ui/clipboard.ts";
 import { setLanguage, t } from "../i18n/index.ts";
 import type { SwitcherMessage } from "../shared/switcher.ts";
@@ -75,14 +76,7 @@ function start(): void {
       return;
     }
 
-    if (matchesShortcut(e, shortcuts.undoClose) && !isTextFieldFocused()) {
-      // Decide after the page has handled the key: apps with their own undo
-      // (Figma, Miro, Google Docs) call preventDefault and are left alone.
-      setTimeout(() => {
-        log.debug("content", `shortcut undoClose ${kv({ pageHandledIt: e.defaultPrevented })}`);
-        if (!e.defaultPrevented) send({ type: "restore-tab" });
-      }, 0);
-    }
+    handleUndoClose(e, shortcuts.undoClose);
   }, true);
 }
 
@@ -141,19 +135,6 @@ async function copyPageUrl(): Promise<void> {
   if (!url) return;
   await copyText(url);
   showPageToast(t("urlCopied"));
-}
-
-function isTextFieldFocused(): boolean {
-  let el = document.activeElement;
-  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-  if (!el) return false;
-  if ((el as HTMLElement).isContentEditable) return true;
-  if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
-  if (el.tagName === "INPUT") {
-    const nonText = ["button", "checkbox", "radio", "submit", "reset", "image", "file", "range", "color"];
-    return !nonText.includes((el as HTMLInputElement).type);
-  }
-  return false;
 }
 
 start();

@@ -61,6 +61,7 @@ function toggleOverlay(): void {
   // counts once the page had focus: the bar may be opened while the address bar still holds it.
   let hadFocus = document.hasFocus();
   const checkFocus = () => {
+    if (!chrome.runtime?.id) return close(false, "context-invalidated");
     if (document.hasFocus()) hadFocus = true;
     else if (hadFocus && !document.hidden) close(false, "focus-left-page");
   };

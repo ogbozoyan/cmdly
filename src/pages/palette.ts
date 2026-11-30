@@ -5,7 +5,10 @@ import { initLogging } from "../shared/log-runtime.ts";
 
 initLogging("palette");
 
-const bar = new CommandBar(document.body, {
+const dialog = document.querySelector("dialog")!;
+dialog.addEventListener("cancel", event => event.preventDefault());
+dialog.showModal();
+const bar = new CommandBar(dialog, {
   overlay: false,
   close: () => send({ type: "dismiss-page" }),
 });

@@ -4,6 +4,7 @@
  */
 import { watchTabNames } from "./tab-name-service.ts";
 import type { Request } from "../shared/messages.ts";
+import { restoreClosedTab } from "./tab-service.ts";
 import { openBar } from "./bar-service.ts";
 import { watchBarState } from "./bar-state-service.ts";
 import { injectIntoOpenTabs } from "./install-service.ts";
@@ -34,6 +35,7 @@ watchTabSwitches();
 chrome.runtime.onMessage.addListener((request: Request, sender, sendResponse) => {
   if (!sender.tab) return false;
   if ((request.type === "rename-tab" || request.type === "tab-name-edit") &&
+      (sender.frameId !== 0 || request.id !== undefined) &&
       sender.url?.split("?")[0] !== chrome.runtime.getURL("rename-tab.html")) return false;
   if (request.type === "tab-name" && sender.frameId !== 0) return false;
   route(request, sender.tab).then(sendResponse, (error) => {
@@ -50,6 +52,7 @@ chrome.action.onClicked.addListener((tab) => {
 });
 chrome.commands.onCommand.addListener((command, tab) => {
   log.debug("command", `${command} ${kv({ tab: tab?.id, win: tab?.windowId, state: windowState(tab?.windowId) })}`);
+  if (command === "restore-tab") void restoreClosedTab();
   if (command === "open-bar") openBar(tab);
   if (command === "tab-switcher") openSwitcher(tab);
   if (command === "tab-switcher-back") openSwitcher(tab, -1);

@@ -76,9 +76,9 @@ async function dispatch(request: Request, sender: chrome.tabs.Tab): Promise<Resp
     case "dismiss-page":
       return dismissPalettePage(sender, request.toast);
     case "rename-tab":
-      return editTabName(request.id, request.name);
+      return editTabName(request.id ?? sender.id!, request.name);
     case "tab-name-edit":
-      return editorTitle(request.id);
+      return editorTitle(request.id ?? sender.id!);
     case "restore-tab":
       return restoreClosedTab();
     case "open-bar":

@@ -6,6 +6,8 @@ export const ru: Messages = {
   extName: "Cmdly — командная строка",
   extDescription:
     "Командная строка для Chrome: поиск по вкладкам, истории и закладкам, команды, калькулятор и декодеры — по Cmd+T.",
+  tabNameBefore: "До",
+  tabNameAfter: "После",
   renameTab: "Переименовать вкладку…",
   restoreTabTitle: "Вернуть исходное название",
   saveTabName: "Сохранить",

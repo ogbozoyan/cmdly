@@ -72,6 +72,10 @@
     "open-bar": {
       "description": "__MSG_commandOpenBar__"
     },
+    "restore-tab": {
+      "suggested_key": { "mac": "Command+Z" },
+      "description": "__MSG_cmdReopen__"
+    },
     "copy-url": {
       "description": "__MSG_commandCopyUrl__"
     },

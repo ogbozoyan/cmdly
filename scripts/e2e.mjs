@@ -196,6 +196,56 @@ try {
     }
   });
 
+  await check("Escape returns from the palette to settings on key-up in a fullscreen window", async () => {
+    const settings = await openPage(`chrome-extension://${extensionId}/options.html`);
+    const windowId = await inWorker(async () => (await chrome.windows.getCurrent()).id);
+    try {
+      await inWorker(id => chrome.windows.update(id, { state: "fullscreen" }), windowId);
+      await settings.evaluate(() => chrome.runtime.sendMessage({ type: "open-bar" }));
+      const target = await browser.waitForTarget(t => t.url().endsWith("/palette.html"));
+      const palette = await target.page();
+      await palette.waitForFunction(() => document.activeElement?.tagName === "INPUT");
+      await palette.keyboard.down("Escape");
+      expect(!palette.isClosed() && await palette.evaluate(() => document.hasFocus()), "palette lost focus on key-down");
+      await palette.keyboard.up("Escape");
+      await settings.waitForFunction(() => document.hasFocus());
+      expect(await inWorker(async id => (await chrome.windows.get(id)).state, windowId) === "fullscreen", "window left fullscreen");
+    } finally {
+      await inWorker(id => chrome.windows.update(id, { state: "normal" }), windowId);
+      await settings.close();
+      await page.bringToFront();
+    }
+  });
+
+  await check("typing a calculation keeps the list visible while tab search is pending", async () => {
+    const palette = await openPage(`chrome-extension://${extensionId}/palette.html`);
+    try {
+      await palette.waitForFunction(() => document.querySelectorAll(".results li").length >= 2);
+      const initialHeight = await palette.evaluate(() => {
+        const list = document.querySelector(".results");
+        const height = list.offsetHeight;
+        const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+        chrome.runtime.sendMessage = message => {
+          if (message.type !== "search") return send(message);
+          return new Promise(resolve => { window.finishSearch = () => resolve([]); });
+        };
+        const input = document.querySelector("input");
+        input.value = "8+8";
+        input.dispatchEvent(new Event("input"));
+        if (list.offsetHeight !== height) throw new Error("list collapsed on input");
+        return height;
+      });
+      await palette.waitForFunction(() => document.querySelector(".results li .title")?.textContent.includes("16"));
+      expect(await palette.$eval(".results", list => list.offsetHeight) === initialHeight, "list collapsed after local analysis");
+      await palette.evaluate(() => window.finishSearch());
+      await palette.waitForFunction(() => document.querySelectorAll(".results li").length === 2 &&
+        document.querySelector(".results li:last-child .title")?.textContent === "8+8");
+    } finally {
+      await palette.close();
+      await page.bringToFront();
+    }
+  });
+
   await check("typing a bare domain opens its HTTPS address", async () => {
     const palette = await openPage(`chrome-extension://${extensionId}/palette.html`);
     try {
@@ -256,17 +306,37 @@ try {
     }
   });
 
+  const setExperimental = (experimental) =>
+    inWorker(async (value) => {
+      const { settings = {} } = await chrome.storage.sync.get("settings");
+      await chrome.storage.sync.set({ settings: { ...settings, experimental: value } });
+    }, experimental);
+
   await check("renaming a tab survives restore and leaves a new tab at the same URL alone", async () => {
     const url = SITE + "rename";
     const source = await openPage(url);
-    const id = await tabIdOf(source);
-    const editor = await openPage(`chrome-extension://${extensionId}/rename-tab.html?tab=${id}`);
-    await editor.setViewport({ width: 410, height: 150, deviceScaleFactor: 2 });
-    await editor.waitForFunction(() => document.querySelector("input").value === "Cmdly demo page");
-    await editor.type("input", "Engineering notes");
-    await shot(editor, "rename-tab");
-    await editor.keyboard.press("Enter");
+    await openOverlay(source);
+    await typeInBar(source, "Rename Tab");
+    await source.evaluate(() => {
+      const row = [...document.querySelector("#cmdly-overlay").shadowRoot.querySelectorAll("li")]
+        .find(item => item.querySelector(".title")?.textContent === "Rename Tab…");
+      row.click();
+    });
+    await source.waitForFunction(() => document.activeElement?.id === "cmdly-rename");
+    await source.keyboard.type("Engineering notes");
+    await shot(source, "rename-tab");
+    await source.keyboard.press("Enter");
     await source.waitForFunction(() => document.title === "Engineering notes");
+    await openOverlay(source);
+    for (const ranking of [false, true]) {
+      await setExperimental({ ranking });
+      await typeInBar(source, "Engineering notes");
+      await source.waitForFunction(() => [...document.querySelector("#cmdly-overlay").shadowRoot.querySelectorAll("li")]
+        .some(row => row.querySelector(".title")?.textContent === document.title && row.textContent.includes("Switch")));
+    }
+    await source.keyboard.press("Enter");
+    await source.waitForFunction(() => !document.querySelector("#cmdly-overlay"));
+    await setExperimental({});
     await source.close();
 
     const fresh = await openPage(url);
@@ -307,12 +377,6 @@ try {
     expect(titles.includes("Copy URL"), `rows: ${JSON.stringify(titles)}`);
     await shot(page, "commands");
   });
-
-  const setExperimental = (experimental) =>
-    inWorker(async (value) => {
-      const { settings = {} } = await chrome.storage.sync.get("settings");
-      await chrome.storage.sync.set({ settings: { ...settings, experimental: value } });
-    }, experimental);
 
   await check("experimental ranking: no mid-word command hits; scopes list the catalog", async () => {
     await typeInBar(page, "mar");
@@ -700,6 +764,28 @@ try {
     expect(urls.some((u) => u.startsWith("https://example.com")), `example.com not restored: ${urls.join(", ")}`);
   });
 
+  await check("Cmdly settings can reopen a closed settings tab with the configured shortcut", async () => {
+    const base = `chrome-extension://${extensionId}/options.html`;
+    const settings = await openPage(base + "#shortcuts");
+    const closedUrl = base + "#backup";
+    const victim = await openPage(closedUrl);
+    await victim.close();
+    try {
+      await settings.bringToFront();
+      await settings.click("#shortcuts h2");
+      await settings.keyboard.down("Meta");
+      await settings.keyboard.press("KeyZ");
+      await settings.keyboard.up("Meta");
+      const restored = await browser.waitForTarget(target => target.url() === closedUrl, { timeout: 5000 });
+      await (await restored.page()).close();
+      expect(await inWorker(async () => (await chrome.commands.getAll()).some(c => c.name === "restore-tab")),
+        "restore command missing from Chrome shortcuts");
+    } finally {
+      await settings.close();
+      await page.bringToFront();
+    }
+  });
+
   await check("keep window open: closing the last tab leaves the window with the command bar", async () => {
     const result = await inWorker(async (site) => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -873,6 +959,24 @@ try {
     expect(s.appearance.radius === 14 && s.limits.tabs === 9, `after section reset: radius ${s.appearance.radius}, tabs ${s.limits.tabs}`);
     await inWorker(() => chrome.storage.sync.clear());
     await options.close();
+  });
+
+  await check("reloading the extension retires the open overlay without context errors", async () => {
+    const source = await openPage(SITE + "reload-extension");
+    try {
+      await openOverlay(source);
+      const errors = [];
+      source.on("pageerror", error => errors.push(error.message));
+      source.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+      await inWorker(() => { setTimeout(() => chrome.runtime.reload(), 50); });
+      await source.waitForFunction(() => !document.querySelector("#cmdly-overlay"), { timeout: 10000 });
+      await source.keyboard.press("Control");
+      await source.evaluate(() => history.pushState({}, "", "#updated"));
+      await sleep(250);
+      expect(!errors.some(message => message.includes("Extension context invalidated")), "stale script reported an invalid context");
+    } finally {
+      await source.close();
+    }
   });
 } finally {
   await browser.close();

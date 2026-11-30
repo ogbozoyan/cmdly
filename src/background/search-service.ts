@@ -1,4 +1,4 @@
-import { namedTabs, withTabNames } from "./tab-name-service.ts";
+import { namedTabs, withTabNames, type NamedTab } from "./tab-name-service.ts";
 import { t } from "../i18n/index.ts";
 import type { ResultItem } from "../shared/model.ts";
 import { shortUrl } from "../shared/url.ts";
@@ -189,8 +189,8 @@ async function findTabs(query: string, host: chrome.tabs.Tab, limit: number): Pr
     .map(({ t }) => tabRow(t, action));
 }
 
-function isSearchableTab(t: chrome.tabs.Tab, host: chrome.tabs.Tab): boolean {
-  return t.id !== host.id && !!t.url && !t.url.startsWith(PALETTE_URL) && !t.url.startsWith("about:") && !isGuardTab(t);
+function isSearchableTab(t: NamedTab, host: chrome.tabs.Tab): boolean {
+  return (t.id !== host.id || !!t.renamed) && !!t.url && !t.url.startsWith(PALETTE_URL) && !t.url.startsWith("about:") && !isGuardTab(t);
 }
 
 function tabRow(t: chrome.tabs.Tab, action: string): ResultItem {

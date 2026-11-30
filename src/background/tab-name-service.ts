@@ -80,17 +80,33 @@ export async function editorTitle(id: number): Promise<{ title: string; sessionO
   return { title: name || tab.title || "", sessionOnly: !entry };
 }
 
-export async function namedTabs(query: chrome.tabs.QueryInfo): Promise<chrome.tabs.Tab[]> {
+export type NamedTab = chrome.tabs.Tab & { renamed?: true };
+
+export async function namedTabs(query: chrome.tabs.QueryInfo): Promise<NamedTab[]> {
   return withTabNames(await chrome.tabs.query(query));
 }
 
-export async function withTabNames(tabs: chrome.tabs.Tab[]): Promise<chrome.tabs.Tab[]> {
+export async function withTabNames(tabs: chrome.tabs.Tab[]): Promise<NamedTab[]> {
   if (!tabs.length) return tabs;
   const names = await chrome.storage.session.get(tabs.map(tab => liveKey(tab.id!)));
   return tabs.map(tab => {
     const record = names[liveKey(tab.id!)] as TabName | undefined;
-    return record ? { ...tab, title: record.name } : tab;
+    return record ? { ...tab, title: record.name, renamed: true } : tab;
   });
+}
+
+export async function openNameEditor(tab: chrome.tabs.Tab): Promise<void> {
+  const tabId = tab.id!;
+  await chrome.tabs.update(tabId, { active: true });
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["rename-overlay.js"] });
+  } catch (error) {
+    log.debug("tab-name", "opening editor in a tab", error);
+    await chrome.tabs.create({
+      windowId: tab.windowId, index: tab.index + 1, openerTabId: tabId,
+      url: chrome.runtime.getURL("rename-tab.html") + "?tab=" + tabId,
+    });
+  }
 }
 
 export function watchTabNames(): void {
@@ -105,13 +121,7 @@ export function watchTabNames(): void {
   });
   chrome.contextMenus.onClicked.addListener((info, tab) => {
     if (info.menuItemId === menu && tab?.id !== undefined) {
-      void chrome.windows.create({
-        type: "popup",
-        incognito: false,
-        width: 410,
-        height: 220,
-        url: chrome.runtime.getURL("rename-tab.html") + "?tab=" + tab.id,
-      });
+      void openNameEditor(tab);
     }
   });
   chrome.tabs.onRemoved.addListener(id => { void inOrder(() => chrome.storage.session.remove(liveKey(id))); });

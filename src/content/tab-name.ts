@@ -6,6 +6,7 @@ export function watchTabName(): void {
   let sequence = 0;
   const entry = () => window.navigation?.currentEntry?.key ?? "";
   const apply = () => {
+    if (!chrome.runtime?.id) return observer.disconnect();
     if (!name || !document.head || document.title === name) return;
     original = document.title;
     document.title = name;

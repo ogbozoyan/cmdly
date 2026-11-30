@@ -1,5 +1,6 @@
 import type { CommandResult, GlyphName, ResultItem } from "../shared/model.ts";
 import { dismissPalettePage } from "./bar-service.ts";
+import { openNameEditor } from "./tab-name-service.ts";
 import { en } from "../i18n/en.ts";
 import { t, tp, type MessageKey } from "../i18n/index.ts";
 import type { Candidate } from "../shared/ranking.ts";
@@ -43,6 +44,10 @@ const openPage = (url: string): Command["run"] => async ({ target }) => {
 };
 
 const COMMANDS: Command[] = [
+  {
+    id: "rename-tab", title: "renameTab", keywords: "edit title name", glyph: "text", needsTab: true,
+    run: async ({ target }) => { await openNameEditor(target); return { focusMoved: true }; },
+  },
   {
     id: "copy-url", title: "cmdCopyUrl", keywords: "link address share", glyph: "link", needsTab: true,
     run: async ({ target }) => ({ copy: target.url, toast: t("urlCopied") }),
